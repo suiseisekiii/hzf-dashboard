@@ -1,13 +1,21 @@
 "use strict";
 
+// 项目根目录运行 hzf web serve，或通过 hzf web publish 发布。
+// 浏览器读取所选城市的目录和起报数据，绘制图表并导出当前时段的 CSV。
+
 const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
-const COLORS = {observations: "#929b8c", pronet: "#5b85a0", pronet_15km_noncoupleh: "#7862a8",
-  pronet_9km_coupleh: "#288070", pronet_9km_noncoupleh: "#ae527d", fastforecast: "#c78c52"};
+const COLORS = {observations: "#8198b3", pronet: "#236ce3", pronet_15km_noncoupleh: "#8663d6",
+  pronet_9km_coupleh: "#04967d", pronet_9km_noncoupleh: "#c74e84", fastforecast: "#e78923"};
+const pollutantName = () => state.pollutant === "pm25" ? "PM₂.₅" : "O₃";
 const HOUR = 3600000;
 const number = (v) => typeof v === "number" && Number.isFinite(v);
 const value = (v) => number(v) ? v.toFixed(1) : "—";
-const state = {catalog: null, payload: null, cycle: null, pollutant: "pm25", range: "all", hiddenSeries: new Set(), epoch: 0, busy: false, abort: null, rows: [], cursor: 0};
+const state = {
+  catalog: null, payload: null, cycle: null, pollutant: "pm25", range: "168", offset: 0,
+  hiddenSeries: new Set(), epoch: 0, busy: false, abort: null, rows: [], cursor: 0,
+  station: null, fullRows: [], pinned: null
+};
 function modelIds() { return Object.keys(state.payload?.models || {}); }
 function seriesName(id) {
   if (id === "observations") return "实况观测";
@@ -15,7 +23,6 @@ function seriesName(id) {
 }
 const dateFormatter = new Intl.DateTimeFormat("zh-CN", {timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
 const fullFormatter = new Intl.DateTimeFormat("zh-CN", {timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
-const hourFormatter = new Intl.DateTimeFormat("zh-CN", {timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23"});
 function stamp(v, full = false) { return v && Number.isFinite(new Date(v).getTime()) ? (full ? fullFormatter : dateFormatter).format(new Date(v)) : "—"; }
 function element(tag, attrs = {}, content) {
   const el = document.createElement(tag);
@@ -53,28 +60,54 @@ function spark(id, rows, key) {
   const vals = points.map(r => r.v).filter(number);
   if (!vals.length || points.length < 2) return;
   const min = Math.min(...vals), spread = Math.max(1, Math.max(...vals) - min);
-  root.append(svg("path", {d: paths(points, i => i / (points.length - 1) * 140, v => 36 - (v - min) / spread * 30, "v"), fill: "none", stroke: "#92a782", "stroke-width": 1.5}));
+  root.append(svg("path", {d: paths(points, i => i / (points.length - 1) * 138 + 1, v => 36 - (v - min) / spread * 30, "v"),
+    fill: "none", stroke: "currentColor", "stroke-linecap": "round", "stroke-linejoin": "round", "stroke-width": 2.5}));
+}
+function renderCities() {
+  const {city, cities} = state.catalog;
+  const selected = cities.find(item => item.id === city);
+  const root = $("cities");
+  // 自动刷新时保留按钮和键盘焦点。
+  for (const item of cities) {
+    let button = [...root.children].find(el => el.dataset.city === item.id);
+    if (!button) {
+      button = element("button", {"data-city": item.id});
+      const icon = svg("svg", {class: "icon", "aria-hidden": "true"});
+      icon.append(svg("use", {href: "#pin"}));
+      button.append(icon, document.createTextNode(item.name));
+      root.append(button);
+    }
+    button.disabled = !item.available;
+    button.title = item.available ? item.name : `${item.name}数据待同步`;
+    button.setAttribute("aria-pressed", String(item.id === city));
+  }
+  $("overview").dataset.city = city;
+  setText("city-name", selected.name);
+  setText("city-english", city.toUpperCase());
+  document.title = `${selected.name} · 城市空气观测与预报`;
 }
 function renderOverview() {
-  const c = state.catalog;
-  const obs = c.observations || {};
-  const latest = obs.latest_hourly || obs.hourly?.[obs.hourly.length - 1];
-  setText("pm-value", value(latest?.pm25)); setText("o3-value", value(latest?.o3));
+  const c = state.catalog, obs = c.observations, latest = obs.latest_hourly;
+  renderCities();
+  setText("observation-time", latest ? `${stamp(latest.valid_time)} 实况` : "暂无观测");
   for (const [field, prefix] of [["pm25", "pm"], ["o3", "o3"]]) {
-    setText(`${prefix}-detail`, latest ? `${stamp(latest.valid_time)} · ${latest.valid_station_count?.[field] ?? 0} / ${c.station_count} 站有效` : "尚无可用城市观测");
-    spark(`${prefix}-spark`, obs.hourly || [], field);
+    const count = latest?.valid_station_count?.[field] ?? 0;
+    setText(`${prefix}-value`, value(latest?.[field]));
+    setText(`${prefix}-detail`, latest ? `${count} 站有效` : "");
+    spark(`${prefix}-spark`, obs.hourly, field);
   }
-  setText("station-count", c.station_count ?? "—");
-  setText("station-detail", c.latest_observation_time ? `观测更新至 ${stamp(c.latest_observation_time)}` : "等待观测数据");
+  setText("station-count", c.station_count);
   renderStations();
 }
+
 function renderSeriesControls() {
   const names = ["observations", ...modelIds()];
   for (const legend of document.querySelectorAll(".reference-legend")) {
     legend.replaceChildren(...names.map(name => {
       const button = element("button", {"data-series": name, "aria-pressed": String(!state.hiddenSeries.has(name))});
       const mark = element("i", {class: name === "observations" ? "legend-dot" : `legend-line ${name}`});
-      if (name !== "fastforecast") mark.style.backgroundColor = COLORS[name];
+      mark.style.setProperty("--series-color", COLORS[name]);
+      if (name !== "observations") button.title = `${seriesName(name)} · r${state.payload.models[name].revision}`;
       button.append(mark, document.createTextNode(seriesName(name)));
       return button;
     }));
@@ -85,30 +118,96 @@ function renderSeriesControls() {
 function renderCycles() {
   const select = $("cycle");
   select.replaceChildren();
-  for (const item of state.catalog.cycles) select.append(element("option", {value: item.cycle}, `${stamp(item.init_time, true)} 起报`));
-  if (!state.catalog.cycles.length) select.append(element("option", {}, "暂无预报批次"));
-  select.disabled = !state.catalog.cycles.length;
+  const cycles = state.catalog.cycles;
+  for (const item of cycles) select.append(element("option", {value: item.cycle}, `${stamp(item.init_time, true)} 起报`));
+  if (!cycles.length) select.append(element("option", {}, "暂无起报"));
+  select.disabled = !cycles.length;
   if (state.cycle) select.value = state.cycle;
+  $("previous").disabled = select.selectedIndex >= cycles.length - 1;
+  $("next").disabled = select.selectedIndex <= 0;
+}
+function selectStation(id, reveal = false) {
+  state.station = id;
+  const station = state.catalog.stations.find(s => s.station_id === id);
+  const info = $("station-info");
+  info.replaceChildren();
+  if (!station) { info.textContent = "没有匹配的站点"; return; }
+  const index = state.catalog.stations.indexOf(station);
+  const reading = state.catalog.observations.latest_record?.values[state.pollutant][index];
+  const pos = `${station.longitude.toFixed(3)}°E  ${station.latitude.toFixed(3)}°N`;
+  const label = element("div");
+  label.append(element("strong", {}, station.name), element("small", {}, `${id} · ${pos}`));
+  info.append(label, element("b", {}, `${pollutantName()}  ${value(reading)}`));
+  for (const el of document.querySelectorAll("[data-station]")) {
+    const active = el.dataset.station === id;
+    el.setAttribute("aria-pressed", String(active));
+    if (active && reveal && el.tagName === "BUTTON") {
+      const list = $("station-grid");
+      list.scrollTop = el.offsetTop - (list.clientHeight - el.offsetHeight) / 2;
+    }
+  }
+}
+function plotStations(stations, max) {
+  const plot = $("station-plot");
+  plot.replaceChildren();
+  if (!stations.length) return;
+  const xs = stations.map(s => s.longitude), ys = stations.map(s => s.latitude);
+  const west = Math.min(...xs), east = Math.max(...xs), south = Math.min(...ys), north = Math.max(...ys);
+  const cx = (east + west) / 2, cy = (south + north) / 2;
+  const dx = Math.cos(cy * Math.PI / 180);
+  const scale = Math.min(406 / Math.max(.001, dx * (east - west)), 228 / Math.max(.001, north - south));
+  plot.append(svg("path", {d: "M449 45L455 24L461 45L455 41Z", fill: "#6985a8"}),
+    svg("text", {x:455, y:18, "text-anchor":"middle", fill:"#587798", "font-size":12}, "N"));
+  for (const s of stations) {
+    const x = 240 + (s.longitude - cx) * dx * scale, y = 150 - (s.latitude - cy) * scale;
+    const label = `${s.name} · ${pollutantName()} ${value(s.reading)}`;
+    const marker = svg("g", {class:"marker", "data-station":s.station_id, transform:`translate(${x} ${y})`,
+      role:"button", tabindex:"0", "aria-label":label});
+    const r = number(s.reading) ? 5 + Math.sqrt(Math.max(0, s.reading) / max) * 7 : 4;
+    marker.append(svg("title", {}, label), svg("circle", {r:16, fill:"transparent"}),
+      svg("circle", {class:"ring", r:r+5}), svg("circle", {r, fill:number(s.reading) ? "#2875e2" : "#9aabba",
+      "fill-opacity":.8, stroke:"#fff", "stroke-width":2}));
+    plot.append(marker);
+  }
 }
 function renderStations() {
-  const c = state.catalog, rec = c.observations?.latest_record;
-  const root = $("station-grid"); root.replaceChildren();
-  setText("station-time", rec ? `${stamp(rec.valid_time, true)} · 最新站点观测，与起报批次选择无关` : "尚无站点观测，与起报批次选择无关");
-  setText("station-valid", `${c.station_count || 0} 站 · 单位 μg/m³`);
-  (c.stations || []).forEach((s, index) => {
-    const card = element("article", {class: "station"});
-    const head = element("div", {class: "station-head"});
-    head.append(element("span", {}, s.name), element("span", {class: "dot", "aria-hidden": "true"}));
-    const coords = number(s.longitude) && number(s.latitude) ? ` · ${s.longitude.toFixed(2)}°E ${s.latitude.toFixed(2)}°N` : "";
-    card.append(head, element("div", {class: "station-id"}, `${s.station_id}${coords}`));
-    const measures = element("div", {class: "station-measures"});
-    for (const [field, label] of [["pm25", "PM₂.₅"], ["o3", "O₃"]]) {
-      const part = element("div"); part.append(element("small", {}, label), element("strong", {}, value(rec?.values?.[field]?.[index]))); measures.append(part);
-    }
-    card.append(measures); root.append(card);
+  const c = state.catalog;
+  if (!c) return;
+  const rec = c.observations.latest_record, term = $("station-search").value.trim().toLowerCase();
+  const order = $("station-sort").value;
+  const stations = c.stations.map((s, i) => ({...s, pm25:rec?.values.pm25[i], o3:rec?.values.o3[i],
+    reading:rec?.values[state.pollutant][i]})).filter(s => (s.name + s.station_id).toLowerCase().includes(term));
+  stations.sort((a, b) => {
+    if (order === "name") return a.name.localeCompare(b.name, "zh-CN");
+    if (!number(a.reading) || !number(b.reading)) return Number(number(b.reading)) - Number(number(a.reading));
+    return (a.reading - b.reading) * (order === "asc" ? 1 : -1);
   });
+  setText("station-time", rec ? stamp(rec.valid_time, true) : "暂无观测");
+  setText("station-valid", `${stations.length} 站 · μg/m³`);
+  const root = $("station-grid"), fragment = document.createDocumentFragment();
+  const max = Math.max(1, ...stations.map(s => s.reading).filter(number));
+  for (const station of stations) {
+    const button = element("button", {"data-station":station.station_id});
+    const label = element("span", {}, station.name);
+    label.append(element("small", {}, station.station_id));
+    button.append(label);
+    for (const field of ["pm25", "o3"]) {
+      const measure = element("span", {}, value(station[field]));
+      if (field === state.pollutant) {
+        measure.className = "rank";
+        if (number(station.reading)) measure.style.setProperty("--level", `${100 * station.reading / max}%`);
+      }
+      button.append(measure);
+    }
+    fragment.append(button);
+  }
+  if (!stations.length) fragment.append(element("div", {class:"empty-inline"}, "未找到站点"));
+  root.replaceChildren(fragment);
+  plotStations(stations, max);
+  const current = stations.find(s => s.station_id === state.station) || stations[0];
+  selectStation(current?.station_id);
 }
-function rowsForChart(full = false) {
+function rowsForChart() {
   const p = state.payload;
   if (!p) return [];
   const series = {observations: p.observations?.hourly || []};
@@ -116,7 +215,7 @@ function rowsForChart(full = false) {
   for (const m of models) series[m] = p.models[m].hourly || [];
   const predictionTimes = models.flatMap(m => series[m].map(r => new Date(r.valid_time).getTime())).filter(Number.isFinite);
   if (!predictionTimes.length) return [];
-  const start = Math.min(...predictionTimes), end = Math.min(Math.max(...predictionTimes), full || state.range === "all" ? Infinity : start + (Number(state.range) - 1) * HOUR);
+  const start = Math.min(...predictionTimes), end = Math.max(...predictionTimes);
   const maps = Object.fromEntries(Object.entries(series).map(([name, rows]) => [name, new Map(rows.map(r => [new Date(r.valid_time).getTime(), r]))]));
   const rows = [];
   for (let time = start; time <= end; time += HOUR) {
@@ -130,63 +229,113 @@ function rowsForChart(full = false) {
   }
   return rows;
 }
+function renderWindow() {
+  const rows = state.fullRows;
+  const size = state.range === "all" ? rows.length : Math.min(rows.length, Number(state.range));
+  const max = rows.length - size;
+  state.offset = Math.max(0, Math.min(state.offset, max));
+  state.rows = rows.slice(state.offset, state.offset + size);
+  $("timeline").hidden = !max;
+  if (max) {
+    $("time-pan").max = max;
+    $("time-pan").value = state.offset;
+    $("time-pan").setAttribute("aria-valuetext", stamp(state.rows[0].time));
+    $("time-window").style.left = `${100 * state.offset / rows.length}%`;
+    $("timeline").style.setProperty("--window", `${100 * size / rows.length}%`);
+  }
+  $("export").disabled = !size;
+  renderChart();
+  if ($("hourly-table").closest("details").open) renderTable();
+}
+function renderTimeline() {
+  const rows = state.fullRows, root = $("overview-plot");
+  root.replaceChildren();
+  const names = ["observations", ...modelIds()].filter(m => !state.hiddenSeries.has(m));
+  const ceiling = Math.max(1, ...rows.flatMap(r => names.map(m => r[m])).filter(number));
+  for (const name of names) {
+    const d = paths(rows, i => i / Math.max(1, rows.length - 1) * 900, v => 38 - v * 34 / ceiling, name);
+    root.append(svg("path", {d, fill:"none", stroke:COLORS[name], "stroke-width":1.5, opacity:.67}));
+  }
+  renderWindow();
+}
 let chartGeometry = null;
 function renderChart() {
-  const root = $("hourly-chart"); root.replaceChildren(); $("chart-tooltip").hidden = true;
+  const root = $("hourly-chart");
+  root.replaceChildren();
+  $("chart-tooltip").hidden = true;
   const rows = state.rows;
   const names = ["observations", ...modelIds()].filter(m => !state.hiddenSeries.has(m));
   const vals = rows.flatMap(r => names.map(m => r[m])).filter(number);
   $("chart-empty").hidden = Boolean(vals.length);
-  setText("chart-empty", !rows.length ? "该批次暂无可展示的有效预报" : !names.length ? "点击图例，选择要显示的曲线" : "当前选择尚无有效数据");
-  const w = Math.max(340, root.clientWidth), h = w < 600 ? 270 : 320;
-  const left = 40, right = 12, top = 24, bottom = 38;
+  setText("chart-empty", !rows.length ? "暂无预报" : !names.length ? "点击图例显示曲线" : "当前时段暂无有效数据");
+  setText("hourly-heading", `${pollutantName()} 逐时趋势`);
+  setText("hourly-subtitle", rows.length ? `${stamp(rows[0].time)} — ${stamp(rows[rows.length - 1].time)}` : "");
+  setText("coverage-note", rows.length ? `${rows.length} 小时 · ${modelIds().length} 个模型` : "");
+  const w = Math.max(240, root.clientWidth), h = root.clientHeight || 300;
+  const left = w < 500 ? 28 : 38, right = 10, top = 20, bottom = 36;
   root.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  root.setAttribute("tabindex", "0");
-  root.setAttribute("aria-label", `${state.pollutant === "pm25" ? "PM2.5" : "O3"}小时曲线，可用左右方向键查看数值，或展开下方数据表。`);
+  root.setAttribute("aria-label", `${pollutantName()} 小时曲线，左右方向键查看数值`);
   const max = Math.max(10, ...vals), step = Math.max(5, Math.ceil(max / 4 / 5) * 5), ceiling = step * 4;
   const x = i => left + i / Math.max(1, rows.length - 1) * (w - left - right);
   const y = v => h - bottom - v / ceiling * (h - bottom - top);
   chartGeometry = {w, h, left, right, x, y, rows};
-  const latest = state.catalog?.latest_observation_time ? new Date(state.catalog.latest_observation_time).getTime() : null;
+  const latest = state.catalog?.latest_observation_time ? Date.parse(state.catalog.latest_observation_time) : null;
   if (rows.length > 1 && latest !== null && latest >= rows[0].time && latest < rows[rows.length - 1].time) {
     const i = Math.max(0, Math.min(rows.length - 1, (latest - rows[0].time) / HOUR));
-    root.append(svg("rect", {x: x(i), y: top, width: w - right - x(i), height: h - bottom - top, fill: "#f7f9f2"}));
-    root.append(svg("line", {x1: x(i), x2: x(i), y1: top, y2: h - bottom, stroke: "#c5d0bb", "stroke-dasharray": "3 4"}));
-    if (w - right - x(i) > 100) root.append(svg("text", {x: x(i) + 10, y: 15, fill: "#a1ad92", "font-size": 9}, "后续时段 · 等待观测"));
+    root.append(svg("rect", {x: x(i), y: top, width: w - right - x(i), height: h - bottom - top, fill: "#f6faff"}));
+    root.append(svg("line", {x1: x(i), x2: x(i), y1: top, y2: h - bottom, stroke: "#87a9d5", "stroke-dasharray": "4 4"}));
+    if (w - right - x(i) > 78) root.append(svg("text", {x:x(i)+6, y:12, fill:"#577193", "font-size":11}, "预报 →"));
   }
   for (let i = 0; i <= 4; i++) {
     const yy = y(i * step);
-    root.append(svg("line", {x1: left, x2: w - right, y1: yy, y2: yy, stroke: "#e9ede3", "stroke-width": 1, "stroke-dasharray": i === 0 ? "none" : "3 5"}));
-    root.append(svg("text", {x: left - 10, y: yy + 3, fill: "#9aa48e", "font-size": 9, "text-anchor": "end"}, String(i * step)));
+    root.append(svg("line", {x1:left, x2:w-right, y1:yy, y2:yy, stroke:"#dfe7f1", "stroke-dasharray":i ? "4 5" : "none"}));
+    root.append(svg("text", {x:left-8, y:yy+4, fill:"#687f99", "font-size":11, "text-anchor":"end"}, String(i * step)));
   }
   if (!rows.length) return;
-  const ticks = Math.min(rows.length - 1, w < 600 ? 3 : 6);
-  for (let i = 0; i <= ticks; i++) {
-    const ix = ticks ? Math.round(i / ticks * (rows.length - 1)) : 0;
-    root.append(svg("text", {x: x(ix), y: h - 12, fill: "#96a18c", "font-size": w < 500 ? 8 : 9, "text-anchor": i === 0 ? "start" : i === ticks ? "end" : "middle"}, hourFormatter.format(new Date(rows[ix].time))));
+  const spacing = (w - left - right) / Math.max(1, rows.length - 1);
+  const tickEvery = [1, 2, 3, 6, 12, 24, 48, 72, 96, 168].find(n => n * spacing >= (n < 24 ? 62 : 53)) || 168;
+  const localHour = Math.floor(rows[0].time / HOUR) + 8;
+  const firstTick = (tickEvery - localHour % tickEvery) % tickEvery;
+  for (let i = firstTick; i < rows.length; i += tickEvery) {
+    const midnight = (localHour + i) % 24 === 0;
+    if (midnight) root.append(svg("line", {x1:x(i), x2:x(i), y1:top, y2:y(0), stroke:"#e1eaf4"}));
+    const label = midnight ? beijingDay(rows[i].time).slice(5).replace("-", "/") : String((localHour+i)%24).padStart(2,"0")+":00";
+    root.append(svg("text", {x:Math.max(20, Math.min(w-19,x(i))), y:h-12, "text-anchor":"middle",
+      fill:midnight ? "#345175" : "#6c819b", "font-size":11}, label));
   }
   if (!state.hiddenSeries.has("observations")) {
-    const width = Math.max(1.1, Math.min(5, (w - left - right) / rows.length * .6));
-    rows.forEach((r, i) => { if (number(r.observations)) root.append(svg("rect", {x: x(i) - width / 2, y: y(r.observations), width, height: Math.max(1, y(0) - y(r.observations)), fill: COLORS.observations, opacity: .42, rx: .5})); });
+    const width = Math.max(1.3, Math.min(14, spacing * .63));
+    rows.forEach((r, i) => {
+      if (number(r.observations)) root.append(svg("rect", {x:x(i)-width/2, y:y(r.observations), width,
+        height:Math.max(1, y(0)-y(r.observations)), fill:COLORS.observations, opacity:.55, rx:Math.min(3, width/2)}));
+    });
   }
   for (const model of modelIds()) {
     if (state.hiddenSeries.has(model)) continue;
-    root.append(svg("path", {d: paths(rows, x, y, model), fill: "none", stroke: COLORS[model], "stroke-width": 1.8, "stroke-linejoin": "round", "stroke-linecap": "round", "stroke-dasharray": model === "fastforecast" ? "5 3" : "none"}));
-    rows.forEach((r, i) => { if (number(r[model]) && !number(rows[i - 1]?.[model]) && !number(rows[i + 1]?.[model])) root.append(svg("circle", {cx: x(i), cy: y(r[model]), r: 2, fill: COLORS[model]})); });
+    root.append(svg("path", {d:paths(rows, x, y, model), fill:"none", stroke:COLORS[model],
+      "stroke-width":w < 600 ? 1.9 : 2.45, "stroke-linejoin":"round", "stroke-linecap":"round",
+      "stroke-dasharray":model === "fastforecast" ? "6 4" : "none"}));
+    rows.forEach((r, i) => {
+      if (number(r[model]) && (spacing > 18 || (!number(rows[i-1]?.[model]) && !number(rows[i+1]?.[model]))))
+        root.append(svg("circle", {cx:x(i), cy:y(r[model]), r:2.7, fill:"#fff", stroke:COLORS[model], "stroke-width":1.6}));
+    });
   }
-  root.append(svg("line", {id: "cursor-line", x1: 0, x2: 0, y1: top, y2: h - bottom, stroke: "#69805c", "stroke-width": 1, "stroke-dasharray": "3 3", visibility: "hidden"}));
-  const label = state.pollutant === "pm25" ? "PM₂.₅" : "O₃";
-  setText("hourly-subtitle", `${label} 城市小时浓度 · ${stamp(rows[0].time)} — ${stamp(rows[rows.length - 1].time)} · 缺测留空`);
-  setText("coverage-note", `${rows.length} 个小时位置 · 按 time + leadTimes 对齐 · 灰色柱为观测`);
+  root.append(svg("g", {id:"cursor-guide"}));
+  if (state.pinned !== null) {
+    const index = rows.findIndex(r => r.time === state.pinned);
+    if (index >= 0) showCursor(index);
+    else state.pinned = null;
+  }
 }
 function showCursor(index) {
   const g = chartGeometry; if (!g?.rows.length) return;
   index = Math.max(0, Math.min(index, g.rows.length - 1)); state.cursor = index;
-  const r = g.rows[index], line = $("cursor-line"), tip = $("chart-tooltip");
-  if (line) { line.setAttribute("x1", g.x(index)); line.setAttribute("x2", g.x(index)); line.setAttribute("visibility", "visible"); }
+  const r = g.rows[index], guide = $("cursor-guide"), tip = $("chart-tooltip");
+  guide.replaceChildren(svg("line", {x1:g.x(index), x2:g.x(index), y1:16, y2:g.y(0), stroke:"#657995", "stroke-dasharray":"4 4"}));
   tip.replaceChildren(element("b", {}, stamp(r.time, true)));
   for (const name of ["observations", ...modelIds()]) {
     if (state.hiddenSeries.has(name)) continue;
+    if (number(r[name])) guide.append(svg("circle", {cx:g.x(index), cy:g.y(r[name]), r:4, fill:COLORS[name], stroke:"#fff", "stroke-width":2}));
     const row = element("div", {class: "tooltip-row"}), label = element("span");
     const mark = element("i", {class: "legend-dot"}); mark.style.background = COLORS[name];
     label.append(mark, document.createTextNode(seriesName(name)));
@@ -197,7 +346,11 @@ function showCursor(index) {
   tip.style.left = `${Math.max(0, Math.min(width - tip.offsetWidth, g.x(index) + (index / g.rows.length > .6 ? -tip.offsetWidth - 12 : 12)))}px`;
   tip.style.top = "30px";
 }
-function hideCursor() { $("chart-tooltip").hidden = true; $("cursor-line")?.setAttribute("visibility", "hidden"); }
+function hideCursor() {
+  state.pinned = null;
+  $("chart-tooltip").hidden = true;
+  $("cursor-guide")?.replaceChildren();
+}
 function renderTable() {
   const body = $("hourly-table"), fragment = document.createDocumentFragment();
   for (const r of state.rows) {
@@ -220,8 +373,8 @@ function observationStatus(day, hasValue) {
 function renderDaily() {
   const p = state.payload, key = state.pollutant === "pm25" ? "pm25_daily_mean" : "o3_daily_max_8h_mean";
   const dates = cycleDays(), series = {observations: p.observations?.daily || []};
-  setText("daily-heading", state.pollutant === "pm25" ? "模型对比 · PM₂.₅ 日平均浓度" : "模型对比 · O₃ 日最大 8 小时平均浓度");
-  setText("daily-subtitle", `${stamp(p.init_time, true)} 起报 · ${dates[0]} — ${dates[6]} · 与 01、03 同步选择批次`);
+  setText("daily-heading", state.pollutant === "pm25" ? "七日 PM₂.₅ 日均" : "七日 O₃ 最大 8 小时均值");
+  setText("daily-subtitle", `${dates[0].slice(5)} — ${dates[6].slice(5)}`);
   for (const name of modelIds()) series[name] = p.models[name].daily || [];
   const maps = Object.fromEntries(Object.entries(series).map(([name, rows]) => [name, new Map(rows.map(r => [r.date, r]))]));
   const names = ["observations", ...modelIds()].filter(name => !state.hiddenSeries.has(name));
@@ -230,14 +383,18 @@ function renderDaily() {
   root.style.setProperty("--day-min-width", `${Math.max(73, names.length * 24)}px`);
   if (!names.length) { root.append(element("div", {class: "empty-inline"}, "点击图例，选择要显示的日指标")); return; }
   for (const day of dates) {
-    const col = element("div", {class: "day-column"}), bars = element("div", {class: "day-bars"}), values = element("div", {class: "day-values"});
+    const start = Date.parse(day + "T01:00:00+08:00");
+    const offset = state.fullRows.findIndex(r => r.time >= start && r.time < start + 24 * HOUR);
+    const col = element("button", {class:"day-column", "data-offset":offset, title:`查看 ${day} 逐时趋势`});
+    col.disabled = offset < 0;
+    const bars = element("span", {class:"day-bars"}), values = element("span", {class:"day-values"});
     const obsStatus = observationStatus(day, number(maps.observations.get(day)?.[key]));
     for (const name of names) {
       const row = maps[name].get(day), v = row?.[key], incomplete = row?.status === "partial";
-      const wrap = element("div", {class: "day-bar-wrap"});
+      const wrap = element("span", {class:"day-bar-wrap"});
       const text = `${seriesName(name)}：${value(v)}${number(v) ? " μg/m³" : name === "observations" ? `（${obsStatus}）` : "（无有效预报）"}${incomplete && number(v) ? "（部分时段）" : ""}`;
       if (number(v)) {
-        const bar = element("div", {class: `day-bar ${name}${incomplete ? " partial" : ""}`, title: text});
+        const bar = element("span", {class: `day-bar ${name}${incomplete ? " partial" : ""}`, title: text});
         bar.style.setProperty("--series-color", COLORS[name]);
         bar.style.height = `${Math.max(1, v / max * 95)}%`; wrap.append(bar);
       }
@@ -245,20 +402,22 @@ function renderDaily() {
       const measure = element("span", {title: text, "aria-label": text}, name === "observations" && !number(v) ? obsStatus : `${value(v)}${incomplete && number(v) ? "*" : ""}`);
       measure.style.color = COLORS[name]; values.append(measure);
     }
-    col.append(bars, element("div", {class: "day-label", title: day}, day.slice(5).replace("-", "/")), element("div", {class: "day-status"}, `第 ${dates.indexOf(day) + 1} 天`), values); root.append(col);
+    const weekday = new Intl.DateTimeFormat("zh-CN", {weekday:"short", timeZone:"Asia/Shanghai"}).format(start);
+    col.append(element("span", {class:"day-label"}, day.slice(5).replace("-", "/") + "  " + weekday), bars, values);
+    root.append(col);
   }
 }
 function renderEvaluation() {
   const root = $("evaluation-content"); root.replaceChildren();
   const dates = cycleDays(), start = new Date(`${dates[0]}T01:00:00+08:00`).getTime();
   const end = new Date(`${dates[6]}T00:00:00+08:00`).getTime() + 24 * HOUR;
-  const candidates = rowsForChart(true).filter(r => r.time >= start && r.time <= end);
+  const candidates = state.fullRows.filter(r => r.time >= start && r.time <= end);
   const models = modelIds();
   const pairs = models.length ? candidates.filter(r => number(r.observations) && models.every(m => number(r[m]))) : [];
   const summary = element("div", {class: "eval-summary"});
   summary.append(element("strong", {}, String(pairs.length)), element("span", {}, models.length > 1 ? "个共同有效小时 / 168 小时" : "个有效小时 / 168 小时")); root.append(summary);
-  setText("evaluation-subtitle", `${state.pollutant === "pm25" ? "PM₂.₅" : "O₃"} · ${dates[0]} — ${dates[6]} · ${models.length > 1 ? `${models.length} 个模型版本的共同样本` : "可用模型有效样本"}`);
-  if (!pairs.length) root.append(element("div", {class: "empty-inline"}, "所选起报的七天范围内尚无有效预报与观测配对，可切换历史起报查看。"));
+  setText("evaluation-subtitle", `${pollutantName()} · ${dates[0].slice(5)} — ${dates[6].slice(5)}`);
+  if (!pairs.length) root.append(element("div", {class:"empty-inline"}, "暂无共同样本，可切换历史起报"));
   const table = element("table", {class: "eval-table"}), head = element("thead"), header = element("tr"), body = element("tbody");
   for (const title of ["模型", "MAE", "RMSE", "偏差"]) header.append(element("th", {scope: "col"}, title));
   head.append(header); table.append(head, body);
@@ -277,27 +436,36 @@ function renderEvaluation() {
   for (const day of dates) {
     const count = pairs.filter(r => beijingDay(r.time - HOUR) === day).length;
     const card = element("div");
+    card.style.setProperty("--filled", (100 * count / 24) + "%");
     const today = beijingDay(Date.now());
     const status = day > today ? "待观测" : day === today ? "持续更新" : count ? "已配对" : "无有效配对";
     card.append(element("span", {}, day.slice(5).replace("-", "/")), element("strong", {}, `${count} / 24`), element("small", {}, status));
     daily.append(card);
   }
-  root.append(daily, element("p", {class: "unit"}, "逐日共同有效小时数；当日已到达的小时观测参与评估，未来观测到达后自动补充。"));
-  if (pairs.length) root.append(element("p", {class: "unit"}, `有效样本 ${stamp(pairs[0].time, true)} — ${stamp(pairs[pairs.length - 1].time, true)} · 单位 μg/m³`));
+  root.append(daily);
 }
 function renderPayload() {
-  const p = state.payload;
-  const entries = modelIds();
-  const maxHours = Math.max(0, ...entries.map(m => p.models[m].coverage?.hours || 0));
-  setText("horizon-value", maxHours || "—");
-  setText("horizon-detail", entries.map(m => `${seriesName(m)} ${p.models[m].coverage?.hours ?? "—"}h`).join(" / "));
-  setText("cycle-note", `参考起报 · ${entries.map(m => `${seriesName(m)} r${p.models[m].revision}`).join(" / ")}`);
+  state.fullRows = rowsForChart();
   renderSeriesControls();
-  state.rows = rowsForChart();
-  renderChart(); renderTable(); renderDaily(); renderEvaluation();
+  renderTimeline();
+  if (state.payload) {
+    renderDaily();
+    renderEvaluation();
+  } else {
+    setText("daily-heading", "七日预报");
+    setText("daily-subtitle", "");
+    setText("evaluation-subtitle", "");
+    for (const id of ["daily-content", "evaluation-content"]) {
+      $(id).replaceChildren(element("div", {class:"empty-inline"}, "暂无预报批次"));
+    }
+  }
+  $("daily-hint").hidden = !state.payload;
+  $("figure-open").hidden = !figureURL();
+  if ($("figure-dialog").open) {
+    if (figureURL()) showFigure();
+    else $("figure-dialog").close();
+  }
   queueNavigation();
-  $("figure-open").disabled = !p.figure;
-  if ($("figure-dialog").open) showFigure();
 }
 function figureURL() {
   return window.HZFDataSource.figureURL(state.payload?.figure);
@@ -310,67 +478,145 @@ function showFigure() {
   $("figure-download").href = url; $("figure-download").download = `${state.payload.cycle}.png`;
   if (!$("figure-dialog").open) $("figure-dialog").showModal();
 }
-async function refresh(reason = "timer") {
+async function refresh(reason = "timer", city = state.catalog?.city || "hangzhou", requestedCycle = null) {
   if (state.busy && reason === "timer") return;
   state.abort?.abort();
-  const epoch = ++state.epoch, controller = new AbortController(); state.abort = controller; state.busy = true;
+  const epoch = ++state.epoch, controller = new AbortController();
+  state.abort = controller;
+  state.busy = true;
   const timeout = setTimeout(() => controller.abort(), 20000);
-  $("refresh").classList.add("loading"); $("refresh").setAttribute("aria-busy", "true");
-  connection(state.catalog ? "正在刷新" : "正在连接数据");
+  $("refresh").classList.add("loading");
+  $("refresh").setAttribute("aria-busy", "true");
+  if (reason !== "timer") connection(state.catalog ? "同步中" : "连接中");
+  if (reason === "city" || reason === "cycle") $("main").setAttribute("aria-busy", "true");
   try {
-    const catalog = await window.HZFDataSource.catalog(controller.signal);
+    const source = window.HZFDataSource;
+    const catalog = await source.catalog(city, controller.signal);
     if (epoch !== state.epoch) return;
-    if (catalog.schema_version !== 1 || !Array.isArray(catalog.cycles)) throw new Error("数据接口版本不匹配，请联系维护人员");
-    const oldLatest = state.catalog?.cycles?.[0]?.cycle;
-    const followLatest = !state.cycle || (state.cycle === oldLatest && reason !== "cycle");
-    state.catalog = catalog;
-    if (followLatest || !catalog.cycles.some(c => c.cycle === state.cycle)) state.cycle = catalog.cycles[0]?.cycle || null;
-    renderOverview(); renderCycles();
-    if (state.cycle) {
-      const payload = await window.HZFDataSource.cycle(state.cycle, catalog, controller.signal);
-      if (epoch !== state.epoch) return;
-      if (payload.cycle !== state.cycle) throw new Error("起报批次未对齐，等待下一次刷新");
-      state.payload = payload; renderPayload();
-    } else {
-      state.payload = null; state.rows = []; renderSeriesControls(); renderChart(); renderTable();
-      setText("horizon-value", "—"); setText("horizon-detail", "暂无预报批次");
-      $("daily-content").replaceChildren(element("div", {class: "empty-inline"}, "暂无预报批次"));
-      $("evaluation-content").replaceChildren(element("div", {class: "empty-inline"}, "暂无预报批次"));
-      $("figure-open").disabled = true;
+    if (catalog.schema_version !== 1 || catalog.city !== city || !catalog.cities?.some(c => c.id === city)
+        || !Array.isArray(catalog.cycles)) throw new Error("城市目录正在更新");
+    const changedCity = city !== state.catalog?.city;
+    const follow = state.cycle === state.catalog?.cycles[0]?.cycle;
+    const preferred = requestedCycle || (follow ? null : state.cycle);
+    const cycle = catalog.cycles.find(item => item.cycle === preferred)?.cycle || catalog.cycles[0]?.cycle || null;
+    const payload = cycle ? await source.cycle(cycle, catalog, controller.signal) : null;
+    if (epoch !== state.epoch) return;
+    if (cycle && (payload.city !== city || payload.cycle !== cycle)) throw new Error("起报批次正在更新");
+    const changedBatch = changedCity || state.cycle !== cycle;
+    // 目录和所选批次一起切换，慢请求或切换失败不让其他城市的曲线留在新标题下。
+    if (changedCity) {
+      state.station = null;
+      $("station-search").value = "";
+      $("station-grid").scrollTop = 0;
     }
-    const stale = catalog.stale || state.payload?.stale;
+    if (changedBatch) {
+      state.offset = 0;
+      state.pinned = null;
+      state.cursor = 0;
+      state.hiddenSeries.clear();
+    }
+    const redraw = reason !== "timer" || changedBatch || !source.isStatic ||
+      state.catalog.generated_at !== catalog.generated_at;
+    Object.assign(state, {catalog, payload, cycle});
+    if (redraw) {
+      renderOverview();
+      renderCycles();
+      renderPayload();
+    }
+    const stale = catalog.stale || payload?.stale;
     const latest = catalog.latest_observation_time;
-    const delayed = latest && Date.now() - new Date(latest).getTime() > 3 * HOUR;
-    connection(stale ? "数据更新中 · 保留快照" : delayed ? "观测已有一段时间未更新" : window.HZFDataSource.isStatic ? "公开看板 · 30 秒刷新" : "实时连接 · 30 秒刷新", Boolean(stale || delayed));
-    notice(stale ? (state.payload?.notice || catalog.notice || "数据正在更新，当前显示上一份可用快照。") : delayed ? `最新观测为 ${stamp(latest, true)}，距现在超过 3 小时。页面会持续读取后续更新。` : "");
-    setText("refresh-time", `最近读取 ${stamp(new Date().toISOString(), true)} · 源数据快照 ${stamp(state.payload?.generated_at || catalog.generated_at)}`);
+    const delayed = latest && Date.now() - Date.parse(latest) > 3 * HOUR;
+    const clock = new Intl.DateTimeFormat("zh-CN", {timeZone:"Asia/Shanghai", hour:"2-digit", minute:"2-digit", hourCycle:"h23"});
+    const updated = catalog.generated_at ? clock.format(new Date(catalog.generated_at)) : "";
+    connection(stale ? "保留快照" : delayed ? "观测延迟" : `${updated} 更新`, Boolean(stale || delayed));
+    notice(stale ? (payload?.notice || catalog.notice) : "");
+    setText("refresh-time", `数据快照  ${stamp(catalog.generated_at, true)}  ·  北京时间`);
   } catch (error) {
     if (epoch !== state.epoch) return;
-    const text = error.name === "AbortError" ? "读取超时，稍后自动重试" : error.message || "暂时无法连接数据服务";
-    connection("连接失败 · 等待重试", true);
-    notice(`${text}。${state.payload ? `当前保留 ${stamp(state.payload.init_time, true)} 起报的上次数据。` : window.HZFDataSource.isStatic ? "页面会自动重试，请稍后查看。" : "请保持 SSH 转发或组内网络连接，页面会自动重试。"}`);
-    if (!state.payload) setText("chart-empty", "暂未取得数据，请稍候或点击右上角刷新。");
+    const text = error.name === "AbortError" ? "读取超时" : error.message || "暂时无法连接";
+    connection("等待重试", true);
+    if (state.catalog) renderCycles();
+    notice(`${text} · ${state.catalog ? "保留上次数据" : "稍后自动重试"}`);
+    if (!state.catalog) setText("chart-empty", "暂未取得数据");
   } finally {
     clearTimeout(timeout);
-    if (epoch === state.epoch) { state.busy = false; $("refresh").classList.remove("loading"); $("refresh").setAttribute("aria-busy", "false"); }
+    if (epoch === state.epoch) {
+      state.busy = false;
+      $("main").removeAttribute("aria-busy");
+      $("refresh").classList.remove("loading");
+      $("refresh").setAttribute("aria-busy", "false");
+    }
   }
 }
-
+function chooseRange(range, offset = 0) {
+  state.range = range;
+  state.offset = offset;
+  state.pinned = null;
+  document.querySelectorAll("[data-range]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.range === range)));
+  renderWindow();
+}
 $("refresh").addEventListener("click", () => refresh("manual"));
-$("cycle").addEventListener("change", event => {
-  state.cycle = event.target.value;
-  refresh("cycle");
+$("cities").addEventListener("click", e => {
+  const button = e.target.closest("button[data-city]");
+  if (button && (button.dataset.city !== state.catalog.city || state.busy)) refresh("city", button.dataset.city);
 });
+$("cycle").addEventListener("change", e => refresh("cycle", state.catalog.city, e.target.value));
+for (const [id, step] of [["previous", 1], ["next", -1]]) {
+  $(id).addEventListener("click", () => {
+    const cycle = state.catalog.cycles[$("cycle").selectedIndex + step]?.cycle;
+    if (cycle) refresh("cycle", state.catalog.city, cycle);
+  });
+}
 document.querySelectorAll("[data-pollutant]").forEach(button => button.addEventListener("click", () => {
   state.pollutant = button.dataset.pollutant;
-  document.querySelectorAll("[data-pollutant]").forEach(b => { const selected = b === button; b.classList.toggle("selected", selected); b.setAttribute("aria-pressed", String(selected)); });
+  document.querySelectorAll("[data-pollutant]").forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset.pollutant === state.pollutant)));
+  state.station = null;
+  renderStations();
   if (state.payload) renderPayload();
 }));
-document.querySelectorAll("[data-range]").forEach(button => button.addEventListener("click", () => {
-  state.range = button.dataset.range;
-  document.querySelectorAll("[data-range]").forEach(b => { const selected = b === button; b.classList.toggle("selected", selected); b.setAttribute("aria-pressed", String(selected)); });
-  if (state.payload) { state.rows = rowsForChart(); renderChart(); renderTable(); }
-}));
+document.querySelectorAll("[data-range]").forEach(b =>
+  b.addEventListener("click", () => chooseRange(b.dataset.range)));
+$("daily-content").addEventListener("click", e => {
+  const day = e.target.closest("[data-offset]");
+  if (!day) return;
+  chooseRange("24", Number(day.dataset.offset));
+  $("hourly").scrollIntoView({block:"start"});
+  $("hourly-chart").focus({preventScroll:true});
+});
+$("time-pan").addEventListener("input", e => {
+  state.offset = e.target.valueAsNumber;
+  state.pinned = null;
+  renderWindow();
+});
+$("station-search").addEventListener("input", renderStations);
+$("station-sort").addEventListener("change", renderStations);
+$("station-grid").addEventListener("click", e => {
+  const item = e.target.closest("[data-station]");
+  if (item) selectStation(item.dataset.station);
+});
+function chooseMarker(e) {
+  const marker = e.target.closest("[data-station]");
+  if (marker) selectStation(marker.dataset.station, true);
+}
+$("station-plot").addEventListener("click", chooseMarker);
+$("station-plot").addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); chooseMarker(e); }
+});
+$("hourly-table").closest("details").addEventListener("toggle", e => {
+  if (e.target.open) renderTable();
+});
+$("export").addEventListener("click", () => {
+  const names = ["observations", ...modelIds()];
+  const header = ["北京时间", ...names.map(m => `${seriesName(m)} (${pollutantName()} μg/m³)`)];
+  const rows = state.rows.map(r => [beijingDay(r.time) + " " + new Date(r.time + 8*HOUR).toISOString().slice(11,16),
+    ...names.map(name => r[name] ?? "")]);
+  const content = [header, ...rows].map(row => row.join(",")).join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\ufeff", content], {type:"text/csv;charset=utf-8"}));
+  const link = element("a", {href:url, download:`${state.catalog.city}-${state.cycle}-${state.pollutant}.csv`});
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 document.querySelectorAll(".reference-legend").forEach(legend => legend.addEventListener("click", event => {
   const button = event.target.closest("button[data-series]");
   if (!button) return;
@@ -379,29 +625,47 @@ document.querySelectorAll(".reference-legend").forEach(legend => legend.addEvent
   document.querySelectorAll("[data-series]").forEach(other => {
     other.setAttribute("aria-pressed", String(!state.hiddenSeries.has(other.dataset.series)));
   });
-  renderChart();
+  renderTimeline();
   if (state.payload) renderDaily();
 }));
-$("hourly-chart").addEventListener("pointermove", e => {
-  const g = chartGeometry; if (!g?.rows.length) return;
-  const rect = $("hourly-chart").getBoundingClientRect(), local = (e.clientX - rect.left) / rect.width * g.w;
-  showCursor(Math.round((local - g.left) / (g.w - g.left - g.right) * (g.rows.length - 1)));
-}, {passive: true});
-$("hourly-chart").addEventListener("pointerleave", hideCursor);
-$("hourly-chart").addEventListener("blur", hideCursor);
-$("hourly-chart").addEventListener("keydown", e => {
-  if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); showCursor(state.cursor + (e.key === "ArrowRight" ? 1 : -1)); }
+const chart = $("hourly-chart");
+function pointerIndex(e) {
+  const g = chartGeometry, rect = chart.getBoundingClientRect();
+  const x = (e.clientX - rect.left) / rect.width * g.w;
+  const fraction = (x - g.left) / (g.w - g.left - g.right);
+  return Math.max(0, Math.min(g.rows.length-1, Math.round(fraction * (g.rows.length-1))));
+}
+chart.addEventListener("pointermove", e => {
+  if (!chartGeometry?.rows.length || (state.pinned !== null && e.pointerType !== "touch")) return;
+  showCursor(pointerIndex(e));
+}, {passive:true});
+chart.addEventListener("click", e => {
+  if (!chartGeometry?.rows.length) return;
+  const index = pointerIndex(e), time = chartGeometry.rows[index].time;
+  if (state.pinned === time) { hideCursor(); return; }
+  state.pinned = time;
+  chart.focus({preventScroll:true});
+  showCursor(index);
+});
+chart.addEventListener("pointerleave", () => { if (state.pinned === null) hideCursor(); });
+chart.addEventListener("blur", hideCursor);
+chart.addEventListener("keydown", e => {
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    e.preventDefault();
+    showCursor(state.cursor + (e.key === "ArrowRight" ? 1 : -1));
+    state.pinned = state.rows[state.cursor]?.time ?? null;
+  }
   if (e.key === "Escape") hideCursor();
 });
 $("figure-open").addEventListener("click", showFigure);
 $("figure-close").addEventListener("click", () => $("figure-dialog").close());
 $("figure-image").addEventListener("error", () => { $("figure-error").hidden = false; });
 $("figure-dialog").addEventListener("click", e => { if (e.target === $("figure-dialog")) $("figure-dialog").close(); });
-const navLinks = [...document.querySelectorAll(".sidebar nav a")];
+const navLinks = [...document.querySelectorAll(".toolbar nav a")];
 const sections = navLinks.map(a => document.querySelector(a.getAttribute("href")));
 let scrollQueued = false;
 function updateNavigation() {
-  const offset = window.innerWidth <= 700 ? 110 : 100;
+  const offset = document.querySelector(".toolbar").getBoundingClientRect().bottom + 30;
   let active = sections[0];
   for (const section of sections) if (section.getBoundingClientRect().top <= offset) active = section;
   if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 5) active = sections[sections.length - 1];
@@ -425,6 +689,5 @@ updateNavigation();
 let resizeTimer;
 new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderChart, 120); }).observe($("hourly-chart").parentElement);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh("timer"); });
-setText("today", new Intl.DateTimeFormat("zh-CN", {timeZone: "Asia/Shanghai", year: "numeric", month: "long", day: "numeric", weekday: "long"}).format(new Date()));
 refresh("initial");
 setInterval(() => { if (!document.hidden) refresh("timer"); }, 30000);

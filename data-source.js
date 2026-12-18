@@ -1,6 +1,7 @@
 "use strict";
 
-// 同一页面分别从 VPS 接口或 Pages 的 CSV 快照读取数据。
+// 在项目根目录执行 hzf web serve，或用 hzf web publish 发布到 Pages。
+// 浏览器按城市和批次读取同源 API 或 CSV，输出统一的目录与预报序列。
 window.HZFDataSource = (() => {
   const isStatic = document.querySelector('meta[name="hzf-data-source"]')?.content === "static";
   const base = new URL("./", document.baseURI);
@@ -50,13 +51,19 @@ window.HZFDataSource = (() => {
     }
     return parseCSV(new TextDecoder("utf-8", {fatal: true}).decode(bytes));
   }
-  async function catalog(signal) {
-    if (!isStatic) return request("api/catalog", signal);
-    const rows = await request("data/catalog.csv", signal, true);
+  function cityRoot(city) {
+    if (!/^[a-z]+$/.test(city)) throw new Error("城市标识无效");
+    return (isStatic ? "data/" : "api/") + (city === "hangzhou" ? "" : city + "/");
+  }
+  async function catalog(city, signal) {
+    const root = cityRoot(city);
+    if (!isStatic) return request(root + "catalog", signal);
+    const rows = await request(root + "catalog.csv", signal, true);
     const meta = Object.fromEntries(rows.filter(r => r.kind === "meta").map(r => [r.key, r.value]));
     if (meta.schema_version !== "1") throw new Error("静态数据版本不匹配，请刷新页面");
+    const cities = rows.filter(r => r.kind === "city").map(r => ({id: r.key, name: r.name, available: r.value === "1"}));
     const stations = rows.filter(r => r.kind === "station").map(r => ({station_id: r.station_id, name: r.name,
-      longitude: numeric(r.longitude), latitude: numeric(r.latitude), city: "杭州市", province: "浙江省"}));
+      longitude: numeric(r.longitude), latitude: numeric(r.latitude), city: r.city, province: r.province}));
     const cycles = rows.filter(r => r.kind === "cycle").map(r => ({cycle: r.cycle, init_time: r.init_time,
       version: r.version, models: {}, figure: null}));
     const index = new Map(cycles.map(c => [c.cycle, c]));
@@ -69,7 +76,7 @@ window.HZFDataSource = (() => {
     const latest = rows.find(r => r.kind === "latest_observation");
     const stationRows = new Map(rows.filter(r => r.kind === "station_observation").map(r => [r.station_id, r]));
     const model_names = Object.fromEntries(rows.filter(r => r.kind === "model_name").map(r => [r.key, r.value]));
-    return {schema_version: 1, generated_at: meta.generated_at, timezone: meta.timezone, stale: false,
+    return {schema_version: 1, city: meta.city, cities, generated_at: meta.generated_at, timezone: meta.timezone, stale: false,
       model_names, selected_source: meta.selected_source, latest_observation_time: meta.latest_observation_time || null,
       station_count: stations.length, stations, cycles,
       observations: {hourly: rows.filter(r => r.kind === "recent_observation").map(hourly),
@@ -80,13 +87,14 @@ window.HZFDataSource = (() => {
   }
   async function cycle(id, selectedCatalog, signal) {
     if (!/^[0-9]{8}12$/.test(id)) throw new Error("起报批次格式无效");
-    if (!isStatic) return request(`api/cycles/${id}`, signal);
+    const root = cityRoot(selectedCatalog.city);
+    if (!isStatic) return request(`${root}cycles/${id}`, signal);
     const entry = selectedCatalog.cycles.find(c => c.cycle === id);
     if (!entry || !/^[0-9a-f]{64}$/.test(entry.version)) throw new Error("当前发布尚无这个批次");
-    const cacheKey = `${id}:${entry.version}`;
+    const cacheKey = `${selectedCatalog.city}:${id}:${entry.version}`;
     let rows = cycleCache.get(cacheKey);
     if (!rows) {
-      rows = await request(`data/cycles/${id}.csv`, signal, true, entry.version);
+      rows = await request(`${root}cycles/${id}.csv`, signal, true, entry.version);
       cycleCache.set(cacheKey, rows);
       while (cycleCache.size > 16) cycleCache.delete(cycleCache.keys().next().value);
     }
@@ -96,7 +104,7 @@ window.HZFDataSource = (() => {
       daily: rows.filter(r => r.source === name && r.kind === "day").map(daily)};
     const observed = rows.filter(r => r.source === "observations");
     const hours = observed.filter(r => r.kind === "hour").map(hourly);
-    return {schema_version: 1, generated_at: selectedCatalog.generated_at, timezone: selectedCatalog.timezone,
+    return {schema_version: 1, city: selectedCatalog.city, generated_at: selectedCatalog.generated_at, timezone: selectedCatalog.timezone,
       stale: false, cycle: id, init_time: entry.init_time, station_count: selectedCatalog.station_count,
       stations: selectedCatalog.stations, models,
       observations: {hourly: hours, daily: observed.filter(r => r.kind === "day").map(daily),
