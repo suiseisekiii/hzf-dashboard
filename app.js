@@ -1,7 +1,7 @@
 "use strict";
 
 // 项目根目录运行 hzf web serve，或通过 hzf web publish 发布。
-// 浏览器读取所选城市的目录和起报数据，绘制图表并导出当前时段的 CSV。
+// 浏览器读取分城目录、起报和日历数据，展示五城日指标、逐时曲线并导出当前时段的 CSV。
 
 const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
@@ -366,47 +366,175 @@ function cycleDays() {
   const midnight = new Date(`${day}T00:00:00+08:00`).getTime();
   return Array.from({length: 7}, (_, i) => beijingDay(midnight + (i + 1) * 24 * HOUR));
 }
-function observationStatus(day, hasValue) {
-  const today = beijingDay(Date.now());
-  return day > today ? "待观测" : day === today ? "统计中" : hasValue ? "已更新" : "缺测";
+// HJ 633—2026 表 3。日浓度先修约到整数，O₃ 8 小时分指数最高为 300。
+const gradeNames = ["优", "良", "轻度", "中度", "重度", "严重"];
+const gradeLimits = {pm25: [35, 60, 115, 150, 250, Infinity], o3: [100, 160, 215, 265, Infinity]};
+const calendar = {mode: "lead", batches: null, spots: new Map(), selection: null, sources: []};
+
+function calendarColumns(sameCycle = calendar.mode === "cycle") {
+  const init = Date.parse(state.payload.init_time);
+  const lead = Number($("calendar-lead").value);
+  return Array.from({length:7}, (_, index) => {
+    // 按起报日期计算，归档中缺一天时保留空列，不用相邻起报补位。
+    const origin = init + (sameCycle ? 0 : index - 6) * 24 * HOUR;
+    const day = beijingDay(origin + (sameCycle ? index + 1 : lead) * 24 * HOUR);
+    const cycle = beijingDay(origin).replaceAll("-", "") + "12";
+    return {cycle, day};
+  });
 }
-function renderDaily() {
-  const p = state.payload, key = state.pollutant === "pm25" ? "pm25_daily_mean" : "o3_daily_max_8h_mean";
-  const dates = cycleDays(), series = {observations: p.observations?.daily || []};
-  setText("daily-heading", state.pollutant === "pm25" ? "七日 PM₂.₅ 日均" : "七日 O₃ 最大 8 小时均值");
-  setText("daily-subtitle", `${dates[0].slice(5)} — ${dates[6].slice(5)}`);
-  for (const name of modelIds()) series[name] = p.models[name].daily || [];
-  const maps = Object.fromEntries(Object.entries(series).map(([name, rows]) => [name, new Map(rows.map(r => [r.date, r]))]));
-  const names = ["observations", ...modelIds()].filter(name => !state.hiddenSeries.has(name));
-  const max = Math.max(1, ...names.flatMap(name => series[name].filter(r => dates.includes(r.date)).map(r => r[key])).filter(number));
-  const root = $("daily-content"); root.replaceChildren();
-  root.style.setProperty("--day-min-width", `${Math.max(73, names.length * 24)}px`);
-  if (!names.length) { root.append(element("div", {class: "empty-inline"}, "点击图例，选择要显示的日指标")); return; }
-  for (const day of dates) {
-    const start = Date.parse(day + "T01:00:00+08:00");
-    const offset = state.fullRows.findIndex(r => r.time >= start && r.time < start + 24 * HOUR);
-    const col = element("button", {class:"day-column", "data-offset":offset, title:`查看 ${day} 逐时趋势`});
-    col.disabled = offset < 0;
-    const bars = element("span", {class:"day-bars"}), values = element("span", {class:"day-values"});
-    const obsStatus = observationStatus(day, number(maps.observations.get(day)?.[key]));
-    for (const name of names) {
-      const row = maps[name].get(day), v = row?.[key], incomplete = row?.status === "partial";
-      const wrap = element("span", {class:"day-bar-wrap"});
-      const text = `${seriesName(name)}：${value(v)}${number(v) ? " μg/m³" : name === "observations" ? `（${obsStatus}）` : "（无有效预报）"}${incomplete && number(v) ? "（部分时段）" : ""}`;
-      if (number(v)) {
-        const bar = element("span", {class: `day-bar ${name}${incomplete ? " partial" : ""}`, title: text});
-        bar.style.setProperty("--series-color", COLORS[name]);
-        bar.style.height = `${Math.max(1, v / max * 95)}%`; wrap.append(bar);
-      }
-      bars.append(wrap);
-      const measure = element("span", {title: text, "aria-label": text}, name === "observations" && !number(v) ? obsStatus : `${value(v)}${incomplete && number(v) ? "*" : ""}`);
-      measure.style.color = COLORS[name]; values.append(measure);
+
+function renderGradeKey() {
+  const limits = gradeLimits[state.pollutant];
+  setText("daily-metric", state.pollutant === "pm25" ? "PM₂.₅ 日均 · μg/m³" : "O₃ 日最大 8 小时均值 · μg/m³");
+  $("grade-key").replaceChildren(...limits.map((limit, i) => {
+    const start = i ? limits[i-1] + 1 : 0;
+    const range = limit === Infinity ? `≥${start}` : `${start}–${limit}`;
+    const item = element("span");
+    item.append(element("i", {"data-grade": i}), gradeNames[i], element("small", {}, range));
+    return item;
+  }));
+}
+
+function calendarMeasure(row, source) {
+  const raw = row?.[state.pollutant];
+  if (!number(raw) || raw < 0) {
+    if (source === "observations" && row?.status === "current") return {text:"…", label:"统计中"};
+    if (source === "observations" && row?.status === "future") return {text:"○", label:"待观测"};
+    return {text:"—", label:row ? "缺测" : "无归档"};
+  }
+  const floor = Math.floor(raw);
+  const concentration = raw - floor === .5 && floor % 2 === 0 ? floor : Math.round(raw);
+  const grade = gradeLimits[state.pollutant].findIndex(limit => concentration <= limit);
+  const partial = row.status === "partial";
+  const reading = `${value(raw)} μg/m³`;
+  const label = `${reading} · ${gradeNames[grade]} · ${row[state.pollutant + "_count"]} 站`;
+  return {grade, reading, text: String(concentration) + (partial ? "*" : ""),
+    label: label + (partial ? " · 部分时段缺测" : "")};
+}
+
+function calendarTable(source, columns, cities) {
+  const name = seriesName(source);
+  const panel = element("div", {class:"calendar-panel"});
+  const title = element("h3");
+  const dot = element("i", {class:"model-chip"});
+  dot.style.background = COLORS[source];
+  title.append(dot, name);
+  const table = element("table", {class:"calendar-table", "aria-label":name});
+  const head = table.createTHead().insertRow();
+  head.append(element("th", {scope:"col"}, "城市"));
+  for (const {day, cycle} of columns) {
+    const date = element("th", {scope:"col", title:`${day} · ${cycle.slice(4,6)}/${cycle.slice(6,8)} 20:00 起报`}, day.slice(5).replace("-", "/"));
+    if (day === beijingDay(Date.now())) date.setAttribute("aria-current", "date");
+    head.append(date);
+  }
+  const body = table.createTBody();
+  for (const city of cities) {
+    const tr = body.insertRow();
+    const label = element("th", {scope:"row"}, city.name);
+    if (city.id === state.catalog.city) label.className = "current-city";
+    tr.append(label);
+    for (const {day} of columns) {
+      const key = `${city.id}/${day}`;
+      const spot = calendar.spots.get(key);
+      const measure = calendarMeasure(spot.rows.get(source), source);
+      const description = `${name} · ${city.name} · ${day} · ${measure.label}`;
+      const button = element("button", {"data-spot":key, title:description, "aria-label":description,
+        tabindex:key === calendar.selection ? "0" : "-1"}, measure.text);
+      if (measure.grade !== undefined) button.dataset.grade = measure.grade;
+      tr.insertCell().append(button);
     }
-    const weekday = new Intl.DateTimeFormat("zh-CN", {weekday:"short", timeZone:"Asia/Shanghai"}).format(start);
-    col.append(element("span", {class:"day-label"}, day.slice(5).replace("-", "/") + "  " + weekday), bars, values);
-    root.append(col);
+  }
+  const scroll = element("div", {class:"calendar-scroll"});
+  scroll.append(table);
+  panel.append(title, scroll);
+  return panel;
+}
+
+function selectSpot(key) {
+  const spot = calendar.spots.get(key);
+  if (!spot) return;
+  calendar.selection = key;
+  for (const button of $("daily-content").querySelectorAll("[data-spot]")) {
+    const selected = button.dataset.spot === key;
+    button.setAttribute("aria-pressed", String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  }
+  const {city, day, cycle, rows} = spot;
+  const date = element("strong", {}, `${city.name} · ${day.slice(5).replace("-", "/")}`);
+  date.append(element("small", {}, `${cycle.slice(4,6)}/${cycle.slice(6,8)} 20:00 起报`));
+  const items = calendar.sources.map(source => {
+    const measure = calendarMeasure(rows.get(source), source);
+    const item = element("span");
+    item.append(element("small", {}, seriesName(source)), measure.reading ?? measure.label);
+    if (measure.grade !== undefined) item.append(element("b", {"data-grade":measure.grade}, gradeNames[measure.grade]));
+    item.title = measure.label;
+    return item;
+  });
+  $("cell-summary").replaceChildren(date, ...items);
+  $("calendar-hourly").disabled = !rows.size;
+  $("calendar-detail").hidden = false;
+}
+
+function renderDaily() {
+  renderGradeKey();
+  if (!calendar.batches || !state.payload) return;
+  const columns = calendarColumns(), cities = state.catalog.cities;
+  const names = new Set();
+  calendar.spots.clear();
+  for (const {cycle, day} of columns) {
+    for (const city of cities) {
+      calendar.spots.set(`${city.id}/${day}`, {city, day, cycle, rows:new Map()});
+    }
+    const batch = calendar.batches.find(item => item.cycle === cycle);
+    for (const row of batch?.rows || []) {
+      if (row.time !== day) continue;
+      calendar.spots.get(`${row.city}/${day}`)?.rows.set(row.source, row);
+      if (row.source !== "observations") names.add(row.source);
+    }
+  }
+  calendar.sources = [...names, "observations"];
+  if (!calendar.spots.has(calendar.selection)) {
+    const recent = beijingDay(Date.now() - 24 * HOUR);
+    const focus = columns.find(c => c.day === recent) || columns[0];
+    calendar.selection = `${state.catalog.city}/${focus.day}`;
+  }
+  const content = $("daily-content");
+  content.replaceChildren(...calendar.sources.map(source => calendarTable(source, columns, cities)));
+  selectSpot(calendar.selection);
+  const stale = calendar.batches.find(item => item.stale);
+  setText("daily-hint", stale?.notice || "— 缺测或无归档　… 统计中　○ 待观测　* 部分时段缺测");
+  queueNavigation();
+}
+
+async function loadCalendar(changedBatch) {
+  if (changedBatch) {
+    calendar.batches = null;
+    calendar.spots.clear();
+  }
+  if (!calendar.batches) {
+    $("calendar-detail").hidden = true;
+    $("daily-content").replaceChildren(element("div", {class:"empty-inline"}, state.payload ? "读取日历…" : "暂无预报批次"));
+    setText("daily-hint", "");
+  }
+  renderGradeKey();
+  if (!state.payload) return;
+  const signal = state.abort.signal;
+  const cycles = calendarColumns(false).map(c => c.cycle);
+  try {
+    const batches = await window.HZFDataSource.calendar(cycles, state.catalog, signal);
+    if (signal.aborted) return;
+    if (!batches.length) throw new Error("该时段暂无日历数据");
+    calendar.batches = batches;
+    renderDaily();
+  } catch (error) {
+    if (signal.aborted) return;
+    calendar.batches = null;
+    $("calendar-detail").hidden = true;
+    $("daily-content").replaceChildren();
+    setText("daily-hint", `${error.message}，稍后自动刷新`);
   }
 }
+
 function renderEvaluation() {
   const root = $("evaluation-content"); root.replaceChildren();
   const dates = cycleDays(), start = new Date(`${dates[0]}T01:00:00+08:00`).getTime();
@@ -449,17 +577,11 @@ function renderPayload() {
   renderSeriesControls();
   renderTimeline();
   if (state.payload) {
-    renderDaily();
     renderEvaluation();
   } else {
-    setText("daily-heading", "七日预报");
-    setText("daily-subtitle", "");
     setText("evaluation-subtitle", "");
-    for (const id of ["daily-content", "evaluation-content"]) {
-      $(id).replaceChildren(element("div", {class:"empty-inline"}, "暂无预报批次"));
-    }
+    $("evaluation-content").replaceChildren(element("div", {class:"empty-inline"}, "暂无预报批次"));
   }
-  $("daily-hint").hidden = !state.payload;
   $("figure-open").hidden = !figureURL();
   if ($("figure-dialog").open) {
     if (figureURL()) showFigure();
@@ -488,7 +610,7 @@ async function refresh(reason = "timer", city = state.catalog?.city || "hangzhou
   $("refresh").classList.add("loading");
   $("refresh").setAttribute("aria-busy", "true");
   if (reason !== "timer") connection(state.catalog ? "同步中" : "连接中");
-  if (reason === "city" || reason === "cycle") $("main").setAttribute("aria-busy", "true");
+  if (["city", "cycle", "calendar"].includes(reason)) $("main").setAttribute("aria-busy", "true");
   try {
     const source = window.HZFDataSource;
     const catalog = await source.catalog(city, controller.signal);
@@ -499,6 +621,7 @@ async function refresh(reason = "timer", city = state.catalog?.city || "hangzhou
     const follow = state.cycle === state.catalog?.cycles[0]?.cycle;
     const preferred = requestedCycle || (follow ? null : state.cycle);
     const cycle = catalog.cycles.find(item => item.cycle === preferred)?.cycle || catalog.cycles[0]?.cycle || null;
+    if (requestedCycle && cycle !== requestedCycle) throw new Error("所选城市暂无该起报批次");
     const payload = cycle ? await source.cycle(cycle, catalog, controller.signal) : null;
     if (epoch !== state.epoch) return;
     if (cycle && (payload.city !== city || payload.cycle !== cycle)) throw new Error("起报批次正在更新");
@@ -523,6 +646,8 @@ async function refresh(reason = "timer", city = state.catalog?.city || "hangzhou
       renderCycles();
       renderPayload();
     }
+    if (changedBatch && reason !== "calendar") calendar.selection = null;
+    if (redraw || !calendar.batches) loadCalendar(changedBatch);
     const stale = catalog.stale || payload?.stale;
     const latest = catalog.latest_observation_time;
     const delayed = latest && Date.now() - Date.parse(latest) > 3 * HOUR;
@@ -531,6 +656,7 @@ async function refresh(reason = "timer", city = state.catalog?.city || "hangzhou
     connection(stale ? "保留快照" : delayed ? "观测延迟" : `${updated} 更新`, Boolean(stale || delayed));
     notice(stale ? (payload?.notice || catalog.notice) : "");
     setText("refresh-time", `数据快照  ${stamp(catalog.generated_at, true)}  ·  北京时间`);
+    return true;
   } catch (error) {
     if (epoch !== state.epoch) return;
     const text = error.name === "AbortError" ? "读取超时" : error.message || "暂时无法连接";
@@ -574,13 +700,45 @@ document.querySelectorAll("[data-pollutant]").forEach(button => button.addEventL
   state.station = null;
   renderStations();
   if (state.payload) renderPayload();
+  renderDaily();
 }));
 document.querySelectorAll("[data-range]").forEach(b =>
   b.addEventListener("click", () => chooseRange(b.dataset.range)));
-$("daily-content").addEventListener("click", e => {
-  const day = e.target.closest("[data-offset]");
-  if (!day) return;
-  chooseRange("24", Number(day.dataset.offset));
+document.querySelectorAll("[data-mode]").forEach(button => button.addEventListener("click", () => {
+  calendar.mode = button.dataset.mode;
+  document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+  $("calendar-lead").hidden = calendar.mode === "cycle";
+  renderDaily();
+}));
+$("calendar-lead").addEventListener("change", renderDaily);
+function focusCell(event) {
+  const cell = event.target.closest("[data-spot]");
+  if (cell && calendar.selection !== cell.dataset.spot) selectSpot(cell.dataset.spot);
+}
+$("daily-content").addEventListener("click", focusCell);
+$("daily-content").addEventListener("focusin", focusCell);
+$("daily-content").addEventListener("keydown", event => {
+  const steps = {ArrowLeft:[0,-1], ArrowRight:[0,1], ArrowUp:[-1,0], ArrowDown:[1,0]};
+  const step = steps[event.key], cell = event.target.closest("td");
+  if (!step || !cell) return;
+  event.preventDefault();
+  const row = cell.parentElement;
+  const next = row.parentElement.rows[row.sectionRowIndex + step[0]];
+  next?.cells[cell.cellIndex + step[1]]?.querySelector("button")?.focus();
+});
+$("calendar-hourly").addEventListener("click", async () => {
+  const spot = calendar.spots.get(calendar.selection);
+  if (!spot?.rows.size) return;
+  if (state.catalog.city !== spot.city.id || state.cycle !== spot.cycle) {
+    if (!await refresh("calendar", spot.city.id, spot.cycle)) return;
+  }
+  const start = Date.parse(spot.day + "T01:00:00+08:00");
+  const offset = state.fullRows.findIndex(row => row.time >= start && row.time < start + 24 * HOUR);
+  if (offset < 0) {
+    setText("daily-hint", "该日期没有可查看的逐时数据");
+    return;
+  }
+  chooseRange("24", offset);
   $("hourly").scrollIntoView({block:"start"});
   $("hourly-chart").focus({preventScroll:true});
 });
@@ -626,7 +784,6 @@ document.querySelectorAll(".reference-legend").forEach(legend => legend.addEvent
     other.setAttribute("aria-pressed", String(!state.hiddenSeries.has(other.dataset.series)));
   });
   renderTimeline();
-  if (state.payload) renderDaily();
 }));
 const chart = $("hourly-chart");
 function pointerIndex(e) {

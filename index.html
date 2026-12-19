@@ -8,9 +8,9 @@
   <title>城市空气 · 观测与预报</title>
   <meta name="description" content="杭州、北京、上海、广州、深圳的 PM₂.₅ 和 O₃ 逐时预报、国控站观测和模型对比。">
   <link rel="icon" href="./favicon.svg?v=ac519e9be2ff60d7aaa9525ffdb5deecd0db3f0202df779ee7c3880a3b9cb778" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=cbf2d49eb9dd330d7be77cbb7e9684ce22c8ad87c596a733ff2b1bc174f829f6">
-  <script src="./data-source.js?v=a02869ba701c1c45fc40f5492294b7a783a04d7946289ac196121e49a23aa546" defer></script>
-  <script src="./app.js?v=93615210011c97e50671477908ffd86b2da8aedce5aedcb0427208481565f7b5" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=4821a031b21ad5ea6dfc2e690477ce92e3e3eaa13007593e3bcda64f6eccdf2e">
+  <script src="./data-source.js?v=c51ab0aef6e306924b0f2b5e32c53aef810f53d94413b9ba18a05f1b92ccb64f" defer></script>
+  <script src="./app.js?v=c500fd86a4bb9e49eed6907594aa1bd66b47206c9395041357c05ec46069f275" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">跳至数据看板</a>
@@ -264,7 +264,7 @@
       <div class="toolbar">
         <nav aria-label="数据看板">
           <a href="#hourly" aria-current="location">逐时趋势</a>
-          <a href="#daily">七日预报</a>
+          <a href="#daily">污染日历</a>
           <a href="#evaluation">模型评估</a>
           <a href="#stations">监测站点</a>
         </nav>
@@ -312,14 +312,27 @@
         <details class="data-details"><summary>查看模型小时数据表</summary><div class="table-scroll"><table><caption>当前起报、污染物与展示时段的城市浓度，单位 μg/m³。</caption><thead><tr id="reference-columns"></tr></thead><tbody id="hourly-table"></tbody></table></div></details>
       </section>
 
-      <section class="panel daily-panel" id="daily">
+      <section class="panel daily-panel" id="daily" aria-labelledby="daily-heading">
         <div class="panel-head">
-          <div class="section-title"><h2 id="daily-heading">七日预报</h2><span class="unit">μg/m³</span></div>
-          <span id="daily-subtitle"></span>
+          <div class="section-title"><h2 id="daily-heading">污染日历</h2><span id="daily-metric" class="unit">PM₂.₅ 日均 · μg/m³</span></div>
+          <div class="calendar-tools">
+            <div class="segmented" role="group" aria-label="日历对比方式">
+              <button data-mode="cycle" aria-pressed="false">同次起报</button>
+              <button data-mode="lead" aria-pressed="true">固定时效</button>
+            </div>
+            <select id="calendar-lead" aria-label="起报后的预报日">
+              <option value="1">第 1 天</option><option value="2">第 2 天</option><option value="3" selected>第 3 天</option>
+              <option value="4">第 4 天</option><option value="5">第 5 天</option><option value="6">第 6 天</option><option value="7">第 7 天</option>
+            </select>
+          </div>
         </div>
-        <div class="legend reference-legend" role="group" aria-label="显示日指标"></div>
-        <div class="daily-scroll"><div id="daily-content" class="daily-content"><div class="empty-inline">读取日指标…</div></div></div>
-        <div class="panel-foot" id="daily-hint">选中日期查看逐时趋势 · * 部分时段缺测</div>
+        <div id="grade-key" class="grade-key" aria-label="单项污染物分级"></div>
+        <div id="daily-content" class="daily-content"><div class="empty-inline">读取日指标…</div></div>
+        <div class="calendar-detail" id="calendar-detail" hidden>
+          <div id="cell-summary" aria-live="polite"></div>
+          <button class="text-button" id="calendar-hourly">查看逐时<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></button>
+        </div>
+        <div class="panel-foot" id="daily-hint" role="status"></div>
       </section>
 
       <section class="panel evaluation-panel" id="evaluation">
@@ -352,6 +365,7 @@
         <span id="refresh-time"></span>
         <details><summary>指标说明</summary>
           <p>北京时间 · 浓度单位 μg/m³。逐时曲线按有效时间对齐，缺测处留空。日指标按次日起七天的 01—24 时计算，使用 PM₂.₅ 日均和 O₃ 日最大 8 小时均值。当日观测在次日更新。</p>
+          <p>日历按 HJ 633—2026 表 3 对单项污染物着色，格内为修约后的浓度，不能代替综合 AQI。固定时效以所选起报为最后一批，往前取连续七次起报的同一预报日。第 1 天指起报次日。</p>
           <p>评估取各模型和观测均有效的共同小时。MAE 为平均绝对误差，RMSE 为均方根误差，偏差为预报减观测的平均值。</p>
         </details>
       </footer>

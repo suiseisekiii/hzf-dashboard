@@ -1,11 +1,12 @@
 "use strict";
 
 // 在项目根目录执行 hzf web serve，或用 hzf web publish 发布到 Pages。
-// 浏览器按城市和批次读取同源 API 或 CSV，输出统一的目录与预报序列。
+// 浏览器按城市和批次读取同源 API 或 CSV，输出目录、预报序列和五城日历数据。
 window.HZFDataSource = (() => {
   const isStatic = document.querySelector('meta[name="hzf-data-source"]')?.content === "static";
   const base = new URL("./", document.baseURI);
   const cycleCache = new Map();
+  const calendarCache = new Map();
   const numeric = v => v === "" || v === undefined ? null : Number(v);
   const counts = r => ({pm25: Number(r.pm25_count || 0), o3: Number(r.o3_count || 0)});
   const hourly = r => ({valid_time: r.time, pm25: numeric(r.pm25), o3: numeric(r.o3), valid_station_count: counts(r)});
@@ -33,11 +34,12 @@ window.HZFDataSource = (() => {
       return Object.fromEntries(header.map((key, i) => [key, r[i]]));
     });
   }
-  async function request(path, signal, csv = false, version = "") {
+  async function request(path, signal, csv = false, version = "", allowMissing = false) {
     const url = new URL(path, base);
     if (version) url.searchParams.set("v", version);
     const response = await fetch(url, {cache: "no-store", credentials: "same-origin", signal,
       headers: {Accept: csv ? "text/csv" : "application/json"}});
+    if (allowMissing && response.status === 404) return null;
     if (!response.ok) {
       let message = response.status === 503 ? "数据处理正在进行，稍后自动刷新" : `数据暂时无法读取（HTTP ${response.status}）`;
       if (!csv) { try { const body = await response.json(); if (typeof body.error === "string") message = body.error; } catch (_) { /* 保留 HTTP 状态。 */ } }
@@ -76,9 +78,10 @@ window.HZFDataSource = (() => {
     const latest = rows.find(r => r.kind === "latest_observation");
     const stationRows = new Map(rows.filter(r => r.kind === "station_observation").map(r => [r.station_id, r]));
     const model_names = Object.fromEntries(rows.filter(r => r.kind === "model_name").map(r => [r.key, r.value]));
+    const calendarVersions = new Map(rows.filter(r => r.kind === "calendar").map(r => [r.cycle, r.version]));
     return {schema_version: 1, city: meta.city, cities, generated_at: meta.generated_at, timezone: meta.timezone, stale: false,
       model_names, selected_source: meta.selected_source, latest_observation_time: meta.latest_observation_time || null,
-      station_count: stations.length, stations, cycles,
+      station_count: stations.length, stations, cycles, calendarVersions,
       observations: {hourly: rows.filter(r => r.kind === "recent_observation").map(hourly),
         latest_hourly: latest ? hourly(latest) : null,
         latest_record: latest ? {valid_time: latest.time, values: {
@@ -110,6 +113,33 @@ window.HZFDataSource = (() => {
       observations: {hourly: hours, daily: observed.filter(r => r.kind === "day").map(daily),
         latest_time: hours.length ? hours[hours.length - 1].valid_time : null}, figure: entry.figure};
   }
+  async function calendar(cycles, selectedCatalog, signal) {
+    if (!isStatic) {
+      // 同一城市的只读接口共享处理锁，按批次依次读取。
+      const result = [];
+      for (const id of cycles) {
+        const batch = await request(`api/calendar/${id}`, signal, false, "", true);
+        if (batch) result.push(batch);
+      }
+      return result;
+    }
+    const versions = selectedCatalog.calendarVersions;
+    if (!versions.size) throw new Error("日历目录尚未发布");
+    return Promise.all(cycles.filter(id => versions.has(id)).map(async id => {
+      const version = versions.get(id);
+      if (!/^[0-9a-f]{64}$/.test(version)) throw new Error("日历数据版本无效");
+      const cacheKey = `${id}:${version}`;
+      if (!calendarCache.has(cacheKey)) {
+        const rows = await request(`data/calendar/${id}.csv`, signal, true, version);
+        calendarCache.set(cacheKey, rows.map(r => ({
+          ...r, pm25: numeric(r.pm25), o3: numeric(r.o3),
+          pm25_count: Number(r.pm25_count), o3_count: Number(r.o3_count)
+        })));
+        while (calendarCache.size > 16) calendarCache.delete(calendarCache.keys().next().value);
+      }
+      return {cycle: id, rows: calendarCache.get(cacheKey)};
+    }));
+  }
   function figureURL(figure) {
     if (!figure) return null;
     const url = new URL(figure.url, base);
@@ -118,5 +148,5 @@ window.HZFDataSource = (() => {
     url.searchParams.set("v", figure.version || figure.updated_at || "");
     return url.href;
   }
-  return {catalog, cycle, figureURL, isStatic};
+  return {catalog, cycle, calendar, figureURL, isStatic};
 })();

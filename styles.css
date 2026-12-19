@@ -122,7 +122,7 @@ h1 { font-size: 40px; letter-spacing: .06em; line-height: 1.35; font-weight: 700
 .panel-head > span, .chart-meta, .chart-bottom, .unit, .panel-foot, .page-footer { color: var(--muted); font-size: 12px }
 .section-title { gap: 11px; align-items: baseline }
 h2 { font-size: 20px; font-weight: 650; line-height: 1.35; letter-spacing: .01em }
-.chart-meta, .daily-panel > .legend { margin: 16px 0 6px }
+.chart-meta { margin: 16px 0 6px }
 .legend { gap: 5px 22px }
 .legend button { gap: 8px; color: var(--text); padding: 4px 0; font-size: 13px }
 .legend button[aria-pressed=false] { opacity: .46; text-decoration: line-through }
@@ -166,17 +166,80 @@ th { background: #f5f8fd; color: #506987; font-size: 13px; font-weight: 600; pos
 .table-scroll table { white-space: nowrap }
 caption { font-size: 12px; color: var(--muted); text-align: left; padding: 10px 0 }
 
-/* 七日指标和模型误差 */
-.daily-scroll { overflow-x: auto; padding: 8px 0 6px }
-.daily-content { display: grid; grid-auto-flow: column; gap: 8px }
-.day-column { background: #f7faff; padding: 14px 5px; border-radius: 12px; display: grid; gap: 14px; font-size: 13px }
-.day-column:focus-visible { outline-offset: -3px }
-.day-label { color: var(--text); font-weight: 600 }
-.day-bars { display: flex; height: 145px; align-items: flex-end; justify-content: center; gap: clamp(4px, .7vw, 10px); border-bottom: 1px solid #d7e1ee }
-.day-bar-wrap { display: flex; flex-direction: column; justify-content: flex-end; height: 100%; width: min(16px, 16%) }
-.day-bar { display: block; border-radius: 5px 5px 0 0 }
-.day-values { display: grid; gap: 3px; font-weight: 650 }
-.panel-foot { margin-top: 9px }
+/* 五城污染日历，颜色依 HJ 633—2026 附录 A。 */
+.daily-panel { container-type: inline-size }
+.calendar-tools, .grade-key, .grade-key span, .calendar-detail, #cell-summary { display: flex; align-items: center; flex-wrap: wrap }
+.calendar-tools { gap: 10px }
+.calendar-tools select { border: 1px solid var(--line); border-radius: 10px; height: 40px; padding: 0 9px; color: var(--text); font-size: 13px }
+.grade-key { gap: 8px 20px; padding: 16px 0 19px }
+.grade-key span { gap: 6px; font-size: 13px; font-weight: 600 }
+.grade-key i { width: 13px; height: 13px; border-radius: 4px; box-shadow: inset 0 0 0 1px #152d451c }
+.grade-key small { color: var(--text); font-weight: 450; font-size: 12px }
+[data-grade="0"] { --grade: #00e400 }
+[data-grade="1"] { --grade: #ffff00 }
+[data-grade="2"] { --grade: #ff7e00 }
+[data-grade="3"] { --grade: #ff0000 }
+[data-grade="4"] { --grade: #99004c; --grade-ink: #fff }
+[data-grade="5"] { --grade: #7e0023; --grade-ink: #fff }
+[data-grade] { background-color: var(--grade); color: var(--grade-ink, #101922) }
+.daily-content { display: grid; gap: 17px; grid-template-columns: minmax(0,1fr) }
+.calendar-panel { min-width: 0 }
+.calendar-panel h3 { margin: 0 0 9px; display: flex; align-items: center; font-size: 15px; font-weight: 650; line-height: 1.5 }
+.calendar-scroll { border: 1px solid #dce6f0; border-radius: 12px; overflow-x: auto; scrollbar-width: thin }
+.calendar-table { table-layout: fixed; min-width: 302px; border-spacing: 0; border-collapse: separate }
+.calendar-table th, .calendar-table td {
+  text-align: center; white-space: nowrap; padding: 0; font-size: 13px;
+  border: 0; border-right: 1px solid #ffffff91; border-bottom: 1px solid #ffffff91;
+}
+.calendar-table th { color: var(--text); background: #ecf2f9; height: 36px; font-weight: 550 }
+.calendar-table thead th { font-size: 12px; font-variant-numeric: tabular-nums }
+.calendar-table th:first-child { position: sticky; left: 0; z-index: 1; width: 54px }
+.calendar-table .current-city, .calendar-table [aria-current=date] { color: #105abd; background: #d9e9ff; font-weight: 700 }
+.calendar-table tr > :last-child { border-right: 0 }
+.calendar-table tbody tr:last-child > * { border-bottom: 0 }
+.calendar-table td button {
+  display: block; width: 100%; height: 36px; font-weight: 600; font-size: 14px;
+  background: var(--grade, #f1f5fa); color: var(--grade-ink, #0d1015);
+}
+.calendar-table td button:not([data-grade]) { font-size: 12px; color: #67819e; font-weight: 500 }
+.calendar-table td button:hover { box-shadow: inset 0 0 0 2px #071c36a6 }
+.calendar-table td button[aria-pressed=true] { box-shadow: inset 0 0 0 2px #0c2442, inset 0 0 0 3px #fff }
+.calendar-table td button:focus-visible { outline-offset: -5px; outline-width: 2px }
+.calendar-detail { margin-top: 18px; border-radius: 12px; padding: 14px 17px; background: #f4f8fd; gap: 12px; justify-content: space-between }
+#cell-summary { gap: 9px clamp(16px, 2.8vw, 42px); font-size: 13px }
+#cell-summary strong { font-size: 15px }
+#cell-summary small { color: var(--text); display: block; font-size: 12px; font-weight: 450; line-height: 1.8 }
+#cell-summary b { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 5px; font-size: 11px }
+.panel-foot { margin-top: 10px; line-height: 1.8 }
+@container (min-width: 710px) {
+  .daily-content:has(> :nth-child(2)):not(:has(> :nth-child(3):last-child)) { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}
+@container (min-width: 900px) {
+  .daily-content:has(> :nth-child(3):last-child), .daily-content:has(> :nth-child(5)) { grid-template-columns: repeat(3,minmax(0,1fr)) }
+}
+@container (min-width: 900px) and (max-width: 1019px) {
+  .calendar-table { min-width: 280px }
+  .calendar-table th:first-child { width: 42px }
+  .calendar-table thead th { font-size: 11px }
+  .calendar-table td button { font-size: 13px }
+}
+@container (max-width: 600px) {
+  .calendar-tools { width: 100%; justify-content: space-between }
+  .grade-key { display: grid; grid-template-columns: repeat(3,1fr); gap: 7px; padding: 13px 0 16px }
+  .grade-key span { gap: 4px; font-size: 12px }
+  .grade-key small { font-size: 11px }
+  .grade-key i { width: 10px; height: 10px }
+  .calendar-table th:first-child { width: 42px }
+  .calendar-table thead th { font-size: 11px }
+  .calendar-table td button { height: 38px; font-size: 13px }
+  .calendar-panel h3 { font-size: 14px; margin-bottom: 6px }
+  .calendar-detail { position: relative; padding: 12px; gap: 6px }
+  #cell-summary { display: grid; gap: 7px; width: 100% }
+  #cell-summary span { display: flex; gap: 5px; align-items: center }
+  #cell-summary span small { margin-right: auto }
+  .calendar-detail .text-button { position: absolute; top: 12px; right: 12px }
+}
+/* 模型误差 */
 .eval-summary { display: flex; align-items: baseline; gap: 9px; margin: 10px 0 14px; color: var(--muted); font-size: 13px }
 .eval-summary strong { font-size: 32px; color: var(--ink); font-weight: 600 }
 .model-chip { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px }
@@ -227,7 +290,7 @@ dialog::backdrop { background: #112b4d77; backdrop-filter: blur(6px) }
 dialog img { width: 100% }
 .dialog-foot { font-size: 12px; color: var(--muted) }
 @media (hover:hover) {
-  .icon-button:not(:disabled):hover, .cities button:not(:disabled):hover, .day-column:not(:disabled):hover, .station-grid button:hover,
+  .icon-button:not(:disabled):hover, .cities button:not(:disabled):hover, .station-grid button:hover,
   .segmented button:not([aria-pressed=true]):hover { background: #e6f1ff; color: var(--blue) }
   .reading:hover { background: #fff; box-shadow: 0 8px 25px #395f9220 }
   .toolbar nav a:hover, .observation-meta a:hover, .legend button:hover { color: var(--blue) }
@@ -266,7 +329,6 @@ dialog img { width: 100% }
   .controls { width: 100%; justify-content: space-between }
   .network { grid-template-columns: 1fr }
   .evaluation-days strong { font-size: 15px }
-  .daily-content { min-width: 680px }
 }
 @media (max-width: 680px) {
   :root { --header: 98px; --toolbar: 106px; --radius: 16px }
@@ -319,8 +381,6 @@ dialog img { width: 100% }
   .chart-tooltip { font-size: 11px; min-width: 0; padding: 9px }
   .chart-actions { gap: 10px }
   .chart-bottom { gap: 6px }
-  .daily-content { min-width: 635px }
-  .day-bars { height: 104px }
   .evaluation-days { grid-template-columns: repeat(4,1fr); gap: 8px }
   .evaluation-days > div { padding: 3px 0 }
   .eval-table td:first-child { overflow-wrap: anywhere }
@@ -352,6 +412,3 @@ dialog img { width: 100% }
   *, *::before, *::after { transition: none !important; animation: none !important }
 }
 
-.daily-panel .daily-content{grid-auto-columns:minmax(var(--day-min-width,73px),1fr)}
-.daily-panel .day-bars .day-bar{background:var(--series-color)}
-.daily-panel .day-bars .day-bar.partial{background:repeating-linear-gradient(135deg,transparent 0 3px,var(--series-color) 3px 5px);border-color:var(--series-color)}
