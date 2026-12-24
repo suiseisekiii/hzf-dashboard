@@ -20,7 +20,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deploy_4.outputs.page_url || steps.deploy_3.outputs.page_url || steps.deploy_2.outputs.page_url || steps.deploy_1.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,6 +36,45 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public
-      - name: Deploy
-        id: deployment
+      # 上传成功后，Pages 查询发布包可能有短暂延迟。各次部署复用同一份包。
+      - name: Wait for the Pages artifact
+        run: sleep 5
+      - name: Deploy (1/4)
+        id: deploy_1
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+        with:
+          timeout: 120000
+
+      - name: Wait 10 seconds before retrying
+        if: steps.deploy_1.outcome == 'failure'
+        run: sleep 10
+      - name: Deploy (2/4)
+        if: steps.deploy_1.outcome == 'failure'
+        id: deploy_2
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 120000
+
+      - name: Wait 20 seconds before retrying
+        if: steps.deploy_2.outcome == 'failure'
+        run: sleep 20
+      - name: Deploy (3/4)
+        if: steps.deploy_2.outcome == 'failure'
+        id: deploy_3
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 120000
+
+      # 最后一次失败直接交给 GitHub 的工作流失败通知。
+      - name: Wait 40 seconds before retrying
+        if: steps.deploy_3.outcome == 'failure'
+        run: sleep 40
+      - name: Deploy (4/4)
+        if: steps.deploy_3.outcome == 'failure'
+        id: deploy_4
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 120000
