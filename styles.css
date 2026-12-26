@@ -1,0 +1,414 @@
+:root {
+  color-scheme: light;
+  --ink: #142c4a;
+  --text: #415976;
+  --muted: #687f99;
+  --paper: #f2f6fb;
+  --line: #e1e9f3;
+  --blue: #2167d9;
+  --pale: #e9f2ff;
+  --header: 68px;
+  --toolbar: 80px;
+  --radius: 20px;
+  font: 14px/1.55 "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box }
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--header) + var(--toolbar) + 8px) }
+body { margin: 0; color: var(--ink); background: var(--paper); -webkit-font-smoothing: antialiased }
+[hidden] { display: none !important }
+button, input, select { color: inherit; font: inherit; background: none; border: 0; padding: 0 }
+button, select, summary { cursor: pointer; touch-action: manipulation }
+button, a, select { transition: color .16s, box-shadow .16s, background .16s, opacity .16s }
+button:disabled, select:disabled { cursor: default; opacity: .43 }
+a { text-decoration: none; color: inherit }
+h1, h2, p { margin: 0 }
+button:focus-visible, a:focus-visible, select:focus-visible, input:focus-visible, [tabindex]:focus-visible, summary:focus-visible {
+  outline: 3px solid #5e9cff; outline-offset: 3px;
+}
+.skip { position: fixed; left: 10px; top: -100px; padding: 12px; background: white; z-index: 20 }
+.skip:focus { top: 6px }
+.symbols { position: absolute; width: 0; height: 0 }
+.icon, .brand svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.reverse { transform: rotate(180deg) }
+.down { transform: rotate(90deg) }
+.frame { width: min(1300px, 92%); margin-inline: auto }
+.masthead { position: sticky; top: 0; z-index: 10; background: #fff; border-bottom: 1px solid var(--line) }
+.mast-inner, .brand, .cities, .cities button, .top-actions, .connection, .icon-button, .observation-meta, .observation-meta a,
+.toolbar, .toolbar nav, .controls, .cycle-control, .select-wrap, .segmented, .section-title, .panel-head, .chart-meta,
+.legend, .legend button, .tooltip-row, .tooltip-row span, .chart-bottom, .chart-actions, .text-button, .station-tools,
+.station-tools label, #station-info, .dialog-head, .dialog-foot, .page-footer { display: flex; align-items: center }
+.mast-inner { height: calc(var(--header) - 1px); gap: clamp(28px, 6vw, 92px) }
+.brand { font-size: 21px; font-weight: 750; gap: 10px; letter-spacing: 1px; white-space: nowrap }
+.brand svg { width: 36px; height: 36px; stroke-width: 3; color: var(--blue); margin-top: -4px }
+.cities { gap: 6px }
+.cities button { font-size: 15px; font-weight: 550; padding: 8px 18px; min-height: 40px; border-radius: 999px; color: var(--text); gap: 5px; justify-content: center; white-space: nowrap }
+.cities .icon { display: none; width: 16px; height: 16px }
+.cities button[aria-pressed=true] { background: var(--pale); color: #155ecf; font-weight: 700 }
+.cities button[aria-pressed=true] .icon { display: block }
+.top-actions { margin-left: auto; gap: 15px }
+.connection { gap: 8px; font-size: 13px; color: var(--text); white-space: nowrap }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: #15aa84; box-shadow: 0 0 0 4px #def8ee }
+.warning .dot { background: #e38724; box-shadow: 0 0 0 4px #fff1db }
+.icon-button { justify-content: center; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 50%; color: var(--text) }
+.loading svg { animation: turn 1s linear infinite }
+@keyframes turn { to { transform: rotate(360deg) } }
+.notice { margin-top: 12px; padding: 10px 16px; border-radius: 10px; background: #fff4df; color: #835222; font-size: 13px }
+main[aria-busy=true] .panel { opacity: .65 }
+
+/* 城市实况 */
+.hero {
+  margin-top: 24px; position: relative; isolation: isolate; overflow: hidden;
+  border-radius: calc(var(--radius) + 4px); min-height: 272px;
+  background: linear-gradient(180deg, #acd8fa, #eaf7ff 74%, #c6eaf7);
+}
+.panorama { position: absolute; z-index: -2; height: 100%; width: auto; right: 0; bottom: 0; mask-image: linear-gradient(90deg, transparent, black 24%) }
+.hero::before { content: ""; position: absolute; z-index: -1; inset: 0; background: linear-gradient(95deg,#e4f3ff 2%,#e0f2fff7 25%,#d9efffb3 40%,transparent 67%) }
+[data-skyline] { display: none }
+[data-city=hangzhou] [data-skyline=hangzhou], [data-city=beijing] [data-skyline=beijing],
+[data-city=shanghai] [data-skyline=shanghai], [data-city=guangzhou] [data-skyline=guangzhou],
+[data-city=shenzhen] [data-skyline=shenzhen] { display: inline; animation: appear .45s ease-out }
+@keyframes appear { from { opacity: 0; transform: translateY(5px) } }
+.hero-copy { padding: 27px 3.3% 29px; width: fit-content; max-width: 100% }
+.city-title { display: flex; align-items: baseline; gap: 16px }
+h1 { font-size: 40px; letter-spacing: .06em; line-height: 1.35; font-weight: 700 }
+#city-english { font: 600 13px/1.5 "Segoe UI", sans-serif; color: #476f97; letter-spacing: .19em }
+.observation-meta { gap: 6px; margin-top: 5px; color: #416486; font-size: 13px }
+.observation-meta .icon { width: 15px; height: 15px }
+.observation-meta a { gap: 3px }
+.observation-meta a::before { content: ""; width: 1px; height: 13px; background: #afc8df; margin: 0 10px 0 8px }
+.readings { margin-top: 23px; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); width: min(514px, 46vw); gap: 14px }
+.reading {
+  position: relative; overflow: hidden; text-align: left; color: var(--ink);
+  background: #ffffff80; border: 1px solid #ffffffcb; border-radius: 16px;
+  padding: 15px 19px 17px; backdrop-filter: blur(10px); min-height: 110px;
+}
+.reading[aria-pressed=true] { background: #fffffff2; box-shadow: 0 6px 20px #4276ad12; border-color: #fff }
+.reading[aria-pressed=true] .reading-label { color: var(--blue) }
+.reading-label { display: flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 680 }
+.reading-label small { font-size: 11px; color: #586f8d; font-weight: 400 }
+.measurement { display: flex; align-items: baseline; line-height: 1.1; margin-top: 7px; gap: 6px; color: #526b87; font-size: 12px }
+.measurement strong { font-size: clamp(32px, 3.4vw, 43px); font-weight: 620; letter-spacing: -.045em; color: var(--ink) }
+.spark { position:absolute; width: 28%; right: 6%; top: 16%; color: #2779e5 }
+#o3-spark { color: #09988c }
+
+/* 固定导航和批次选择 */
+.toolbar { position: sticky; z-index: 8; top: var(--header); height: var(--toolbar); background: var(--paper); justify-content: space-between; gap: 14px }
+.toolbar nav { gap: clamp(16px, 2.3vw, 36px); height: 100% }
+.toolbar nav a { color: #536883; font-size: 15px; padding: 11px 0; position: relative; font-weight: 550; white-space: nowrap }
+.toolbar nav a[aria-current] { color: var(--blue); font-weight: 700 }
+.toolbar nav a[aria-current]::after { content:""; position: absolute; bottom: 1px; left: 8%; right: 8%; height: 3px; border-radius: 4px; background: var(--blue) }
+.controls { gap: 14px }
+.cycle-control, .segmented { border-radius: 11px; padding: 3px; background: white; border: 1px solid #dce6f1 }
+.cycle-control .icon-button { border: 0; width: 32px; height: 32px; border-radius: 7px }
+.cycle-control .icon { width: 16px; height: 16px }
+.select-wrap { position: relative; min-width: 0; color: #304766 }
+.select-wrap .icon { position: absolute; left: 9px; color: #6884a6; pointer-events: none }
+.select-wrap .down { left: auto; right: 7px; width: 14px }
+.select-wrap select { appearance: none; padding: 5px 27px 5px 32px; font-size: 13px; width: 215px; height: 32px; cursor: pointer; border-inline: 1px solid var(--line) }
+.segmented button { border-radius: 8px; padding: 6px 15px; height: 32px; line-height: 1.2; color: var(--text); font-size: 13px; font-weight: 560; white-space: nowrap }
+.pollutant-switch button { min-width: 64px; font-size: 14px }
+.segmented button[aria-pressed=true] { background: var(--blue); color: white }
+.range-switch { background: var(--paper); border: 0 }
+.range-switch button[aria-pressed=true] { background: white; box-shadow: 0 1px 5px #2849711a; color: var(--blue); font-weight: 650 }
+
+.panel {
+  background: #fff; border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 20px;
+  padding: 24px 30px; box-shadow: 0 4px 16px #40628704; transition: opacity .2s; min-width: 0;
+}
+.panel-head, .chart-meta, .chart-bottom, .tooltip-row, .dialog-head, .dialog-foot, .page-footer, #station-info, .station-tools { justify-content: space-between; gap: 12px }
+.panel-head, .chart-meta, .legend, .chart-bottom { flex-wrap: wrap }
+.panel-head { min-height: 36px }
+.panel-head > span, .chart-meta, .chart-bottom, .unit, .panel-foot, .page-footer { color: var(--muted); font-size: 12px }
+.section-title { gap: 11px; align-items: baseline }
+h2 { font-size: 20px; font-weight: 650; line-height: 1.35; letter-spacing: .01em }
+.chart-meta { margin: 16px 0 6px }
+.legend { gap: 5px 22px }
+.legend button { gap: 8px; color: var(--text); padding: 4px 0; font-size: 13px }
+.legend button[aria-pressed=false] { opacity: .46; text-decoration: line-through }
+.legend-line { width: 22px; height: 0; border-top: 3px solid var(--series-color); border-radius: 1px }
+.legend-line.fastforecast { border-top-style: dashed }
+.legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--series-color) }
+.chart-wrap { position: relative; margin-top: 12px }
+#hourly-chart { display: block; width: 100%; height: clamp(275px, 23vw, 335px); touch-action: pan-y; cursor: crosshair; user-select: none }
+.chart-tooltip {
+  position: absolute; pointer-events: none; padding: 12px 15px; font-size: 12px; background: #102848f5;
+  color: white; min-width: min(215px, 95%); max-width: 100%; box-shadow: 0 12px 34px #11396728; border-radius: 12px;
+}
+.chart-tooltip b { color: #d4e6fb; font-weight: 500 }
+.tooltip-row { margin-top: 7px }
+.tooltip-row span { gap: 7px }
+.tooltip-row strong { font-weight: 600; white-space: nowrap }
+.empty-chart, .empty-inline { text-align: center; padding: 30px 12px; font-size: 14px; color: #5c728e }
+.empty-chart { position: absolute; inset: 0; display: grid; place-content: center; background: #ffffffd9 }
+.timeline { background: #f3f7fd; margin: 10px 10px 10px 38px; border-radius: 7px; position: relative; height: 40px; overflow: hidden }
+.timeline svg { width: 100%; height: 100% }
+#time-window { position: absolute; inset-block: 0; width: var(--window); background: #2370e315; border: 1px solid #6c9ce8; border-radius: 6px }
+#time-window::before, #time-window::after { content: ""; position: absolute; width: 4px; top: 9px; bottom: 9px; border-radius: 4px; background: #487cd1 }
+#time-window::before { left: 3px }
+#time-window::after { right: 3px }
+#time-pan { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: grab; appearance: none; touch-action: pan-y }
+#time-pan:active { cursor: grabbing }
+#time-pan::-webkit-slider-thumb { appearance: none; width: var(--window); height: 40px }
+#time-pan::-moz-range-thumb { width: var(--window); height: 40px; border: none }
+.timeline:focus-within { outline: 2px solid var(--blue) }
+.chart-bottom { margin-top: 10px }
+.chart-actions { gap: 18px }
+.text-button, .data-details summary { color: var(--blue); font-weight: 550; gap: 4px; font-size: 13px; padding-block: 6px }
+.text-button .icon { width: 16px; height: 16px }
+.data-details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px }
+.data-details summary { color: var(--text); width: fit-content }
+.table-scroll { max-height: 360px; overflow: auto }
+table { width: 100%; border-collapse: collapse; font-size: 14px }
+th, td { text-align: right; padding: 13px 12px; border-bottom: 1px solid var(--line) }
+th:first-child, td:first-child { text-align: left }
+th { background: #f5f8fd; color: #506987; font-size: 13px; font-weight: 600; position: sticky; top: 0 }
+.table-scroll table { white-space: nowrap }
+caption { font-size: 12px; color: var(--muted); text-align: left; padding: 10px 0 }
+
+/* 五城污染日历，颜色依 HJ 633—2026 附录 A。 */
+.daily-panel { container-type: inline-size }
+.calendar-tools, .grade-key, .grade-key span, .calendar-detail, #cell-summary { display: flex; align-items: center; flex-wrap: wrap }
+.calendar-tools { gap: 10px }
+.calendar-tools select { border: 1px solid var(--line); border-radius: 10px; height: 40px; padding: 0 9px; color: var(--text); font-size: 13px }
+.grade-key { gap: 8px 20px; padding: 16px 0 19px }
+.grade-key span { gap: 6px; font-size: 13px; font-weight: 600 }
+.grade-key i { width: 13px; height: 13px; border-radius: 4px; box-shadow: inset 0 0 0 1px #152d451c }
+.grade-key small { color: var(--text); font-weight: 450; font-size: 12px }
+[data-grade="0"] { --grade: #00e400 }
+[data-grade="1"] { --grade: #ffff00 }
+[data-grade="2"] { --grade: #ff7e00 }
+[data-grade="3"] { --grade: #ff0000 }
+[data-grade="4"] { --grade: #99004c; --grade-ink: #fff }
+[data-grade="5"] { --grade: #7e0023; --grade-ink: #fff }
+[data-grade] { background-color: var(--grade); color: var(--grade-ink, #101922) }
+.daily-content { display: grid; gap: 17px; grid-template-columns: minmax(0,1fr) }
+.calendar-panel { min-width: 0 }
+.calendar-panel h3 { margin: 0 0 9px; display: flex; align-items: center; font-size: 15px; font-weight: 650; line-height: 1.5 }
+.calendar-scroll { border: 1px solid #dce6f0; border-radius: 12px; overflow-x: auto; scrollbar-width: thin }
+.calendar-table { table-layout: fixed; min-width: 302px; border-spacing: 0; border-collapse: separate }
+.calendar-table th, .calendar-table td {
+  text-align: center; white-space: nowrap; padding: 0; font-size: 13px;
+  border: 0; border-right: 1px solid #ffffff91; border-bottom: 1px solid #ffffff91;
+}
+.calendar-table th { color: var(--text); background: #ecf2f9; height: 36px; font-weight: 550 }
+.calendar-table thead th { font-size: 12px; font-variant-numeric: tabular-nums }
+.calendar-table th:first-child { position: sticky; left: 0; z-index: 1; width: 54px }
+.calendar-table .current-city, .calendar-table [aria-current=date] { color: #105abd; background: #d9e9ff; font-weight: 700 }
+.calendar-table tr > :last-child { border-right: 0 }
+.calendar-table tbody tr:last-child > * { border-bottom: 0 }
+.calendar-table td button {
+  display: block; width: 100%; height: 36px; font-weight: 600; font-size: 14px;
+  background: var(--grade, #f1f5fa); color: var(--grade-ink, #0d1015);
+}
+.calendar-table td button:not([data-grade]) { font-size: 12px; color: #67819e; font-weight: 500 }
+.calendar-table td button:hover { box-shadow: inset 0 0 0 2px #071c36a6 }
+.calendar-table td button[aria-pressed=true] { box-shadow: inset 0 0 0 2px #0c2442, inset 0 0 0 3px #fff }
+.calendar-table td button:focus-visible { outline-offset: -5px; outline-width: 2px }
+.calendar-detail { margin-top: 18px; border-radius: 12px; padding: 14px 17px; background: #f4f8fd; gap: 12px; justify-content: space-between }
+#cell-summary { gap: 9px clamp(16px, 2.8vw, 42px); font-size: 13px }
+#cell-summary strong { font-size: 15px }
+#cell-summary small { color: var(--text); display: block; font-size: 12px; font-weight: 450; line-height: 1.8 }
+#cell-summary b { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 5px; font-size: 11px }
+.panel-foot { margin-top: 10px; line-height: 1.8 }
+@container (min-width: 710px) {
+  .daily-content:has(> :nth-child(2)):not(:has(> :nth-child(3):last-child)) { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}
+@container (min-width: 900px) {
+  .daily-content:has(> :nth-child(3):last-child), .daily-content:has(> :nth-child(5)) { grid-template-columns: repeat(3,minmax(0,1fr)) }
+}
+@container (min-width: 900px) and (max-width: 1019px) {
+  .calendar-table { min-width: 280px }
+  .calendar-table th:first-child { width: 42px }
+  .calendar-table thead th { font-size: 11px }
+  .calendar-table td button { font-size: 13px }
+}
+@container (max-width: 600px) {
+  .calendar-tools { width: 100%; justify-content: space-between }
+  .grade-key { display: grid; grid-template-columns: repeat(3,1fr); gap: 7px; padding: 13px 0 16px }
+  .grade-key span { gap: 4px; font-size: 12px }
+  .grade-key small { font-size: 11px }
+  .grade-key i { width: 10px; height: 10px }
+  .calendar-table th:first-child { width: 42px }
+  .calendar-table thead th { font-size: 11px }
+  .calendar-table td button { height: 38px; font-size: 13px }
+  .calendar-panel h3 { font-size: 14px; margin-bottom: 6px }
+  .calendar-detail { position: relative; padding: 12px; gap: 6px }
+  #cell-summary { display: grid; gap: 7px; width: 100% }
+  #cell-summary span { display: flex; gap: 5px; align-items: center }
+  #cell-summary span small { margin-right: auto }
+  .calendar-detail .text-button { position: absolute; top: 12px; right: 12px }
+}
+/* 模型误差 */
+.eval-summary { display: flex; align-items: baseline; gap: 9px; margin: 10px 0 14px; color: var(--muted); font-size: 13px }
+.eval-summary strong { font-size: 32px; color: var(--ink); font-weight: 600 }
+.model-chip { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 8px }
+.evaluation-days { display: grid; grid-template-columns: repeat(7,1fr); gap: 12px; padding-top: 22px }
+.evaluation-days > div { display: grid; gap: 4px; font-size: 12px; color: var(--muted); padding: 8px 4px }
+.evaluation-days strong { color: var(--ink); font-size: 18px; font-weight: 600 }
+.evaluation-days small { font-size: 12px }
+.evaluation-days > div::after { content: ""; height: 5px; margin-top: 6px; border-radius: 5px; background: linear-gradient(to right, #3779e9 var(--filled), #e8eff8 var(--filled)) }
+
+/* 站点分布和排名 */
+.network { display: grid; grid-template-columns: 1.1fr 1fr; gap: 26px; margin-top: 20px }
+.station-map {
+  border: 1px solid #dce8f7; padding: 12px; border-radius: 15px; display: flex; flex-direction: column;
+  background: radial-gradient(#cbddef 1px, transparent 1px) 0 0 / 15px 15px, linear-gradient(150deg, #f0f8ff, #e6f2fb);
+}
+#station-info { min-height: 68px; padding: 11px 16px; background: #ffffffeb; border-radius: 10px; box-shadow: 0 3px 12px #5778a112 }
+#station-info small, .station-grid small { color: var(--muted); font-size: 11px; display: block; font-weight: 400 }
+#station-info b { white-space: nowrap; font-size: 16px; font-weight: 600; color: var(--blue) }
+#station-plot { width: 100%; height: 295px; margin-block: auto; display: block }
+.marker { cursor: pointer }
+.marker .ring { fill: none; stroke: #235fbe; stroke-width: 1.4; opacity: 0 }
+.marker[aria-pressed=true] .ring, .marker:hover .ring, .marker:focus-visible .ring { opacity: 1 }
+.marker[aria-pressed=true] circle:last-child { fill: #074eae; fill-opacity: 1 }
+.station-tools { padding: 0 0 8px }
+.station-tools label { min-width: 0; flex: 1; border: 1px solid var(--line); padding: 7px 12px; gap: 7px; border-radius: 9px }
+.station-tools label:focus-within { border-color: var(--blue) }
+.station-tools input { min-width: 0; width: 100%; font-size: 13px }
+.station-tools input:focus { outline: none }
+.station-tools select, .station-tools .icon { color: var(--text); font-size: 13px }
+.station-columns, .station-grid button { display: grid; grid-template-columns: minmax(0,1.6fr) 1fr 1fr; gap: 8px; text-align: right; padding: 9px 14px; align-items: center }
+.station-columns { font-size: 12px; color: var(--muted); padding-right: 22px }
+.station-grid { height: 313px; overflow: auto; position: relative; scrollbar-width: thin; scrollbar-gutter: stable }
+.station-grid button { width: 100%; border-top: 1px solid #edf2f9; font-size: 14px }
+.station-grid button:focus-visible { outline-offset: -3px }
+.station-columns span:first-child, .station-grid button span:first-child { text-align: left }
+.station-grid button[aria-pressed=true] { background: #eaf3ff; color: #1559b6; border-radius: 8px }
+.rank { color: var(--blue); position: relative; font-weight: 600 }
+.rank::after { content: ""; position: absolute; bottom: -4px; height: 3px; right: 0; background: #7aaff8; width: var(--level, 0%); border-radius: 4px }
+.page-footer { align-items: start; padding: 4px 0 34px }
+.page-footer summary { text-align: right }
+.page-footer details { max-width: 55% }
+.page-footer p { margin-top: 8px; line-height: 1.9 }
+dialog { width: min(95vw, 1450px); max-height: 94vh; padding: 20px; border: 0; border-radius: 18px; color: var(--ink); background: white }
+dialog::backdrop { background: #112b4d77; backdrop-filter: blur(6px) }
+.dialog-head { margin-bottom: 20px; position: sticky; top: -20px; background: #fff; padding: 10px 0 }
+.dialog-head span { display: block; color: var(--muted); font-size: 12px }
+#figure-close { font-size: 22px }
+dialog img { width: 100% }
+.dialog-foot { font-size: 12px; color: var(--muted) }
+@media (hover:hover) {
+  .icon-button:not(:disabled):hover, .cities button:not(:disabled):hover, .station-grid button:hover,
+  .segmented button:not([aria-pressed=true]):hover { background: #e6f1ff; color: var(--blue) }
+  .reading:hover { background: #fff; box-shadow: 0 8px 25px #395f9220 }
+  .toolbar nav a:hover, .observation-meta a:hover, .legend button:hover { color: var(--blue) }
+  tbody tr:hover { background: #f7faff }
+}
+
+@media (max-width: 1080px) {
+  .frame { width: 94% }
+  .mast-inner { gap: 30px }
+  .cities button { padding-inline: 14px }
+  .toolbar nav { gap: 16px }
+  .toolbar nav a { font-size: 14px }
+  .panorama { right: -64px }
+  .network { gap: 16px }
+  .panel { padding: 22px }
+  .station-map { padding: 9px }
+  .reading { padding-inline: 15px }
+}
+@media (max-width: 900px) {
+  :root { --header: 62px; --toolbar: 110px }
+  .brand { font-size: 18px; gap: 6px }
+  .brand svg { width: 30px; height: 30px }
+  .mast-inner { gap: 18px }
+  .cities { gap: 0 }
+  .cities button { padding-inline: 11px; font-size: 14px }
+  .top-actions { gap: 10px }
+  .hero { min-height: 240px; margin-top: 16px }
+  .hero-copy { padding-block: 23px }
+  h1 { font-size: 34px }
+  .panorama { right: -70px; height: 94% }
+  .readings { width: min(385px, 51vw); gap: 9px; margin-top: 18px }
+  .reading { min-height: 101px; padding: 14px }
+  .reading-label small { display: none }
+  .toolbar { flex-direction: column; justify-content: center; gap: 8px; padding-bottom: 10px }
+  .toolbar nav { width: 100%; justify-content: space-between; height: auto }
+  .controls { width: 100%; justify-content: space-between }
+  .network { grid-template-columns: 1fr }
+  .evaluation-days strong { font-size: 15px }
+}
+@media (max-width: 680px) {
+  :root { --header: 98px; --toolbar: 106px; --radius: 16px }
+  .frame { width: calc(100% - 28px) }
+  .mast-inner { display: grid; grid-template-columns: 1fr auto; grid-template-rows: 48px 42px; gap: 0; padding-top: 3px }
+  .top-actions { grid-area: 1 / 2; font-size: 12px }
+  .connection { font-size: 12px }
+  .icon-button { width: 32px; height: 32px }
+  .cities { grid-area: 2 / 1 / 3 / -1; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 2px }
+  .cities button { padding: 6px 0; gap: 2px; min-height: 35px }
+  .cities button .icon { width: 14px }
+  .hero { margin-top: 12px; min-height: 0 }
+  .hero-copy { width: 100%; padding: 18px 14px 14px }
+  .hero::before { background: linear-gradient(110deg,#e2f2ff 0%,#e2f2ffee 19%,#d9efff00 63%) }
+  .panorama { height: 72%; width: auto; top: 0; bottom: auto; right: -56px; mask-image: linear-gradient(black 76%,transparent 100%) }
+  .city-title { align-items: flex-start; flex-direction: column; gap: 0 }
+  h1 { font-size: 31px }
+  #city-english { font-size: 10px }
+  .observation-meta { display: grid; grid-template-columns: auto 1fr; gap: 3px 5px; font-size: 12px; margin-top: 10px }
+  .observation-meta a { grid-column: 1 / -1; width: fit-content }
+  .observation-meta a::before { display: none }
+  .readings { margin-top: 24px; width: 100%; gap: 8px }
+  .reading { padding: 10px 12px; border-radius: 12px; min-height: 86px; background: #ffffffbf }
+  .reading-label { font-size: 14px }
+  .measurement strong { font-size: clamp(25px, 7.1vw, 34px) }
+  .measurement { gap: 4px; font-size: 11px }
+  .spark { width: 36%; right: 9%; top: 16% }
+  .toolbar nav a { font-size: 14px }
+  .toolbar nav, .controls { gap: 7px }
+  .cycle-control { flex: 1; justify-content: space-between; min-width: 0 }
+  .cycle-control .icon-button { width: 26px; flex: none }
+  .select-wrap { flex: 1 }
+  .select-wrap .icon:not(.down) { display: none }
+  .select-wrap .down { width: 11px; right: 4px }
+  .select-wrap select { width: 100%; font-size: 12px; min-width: 0; text-align: center; padding-inline: 2px 16px }
+  .segmented button { min-width: 0; padding: 6px 10px; font-size: 12px }
+  .pollutant-switch button { font-size: 13px; padding-inline: 9px }
+  .panel { padding: 17px 14px; margin-bottom: 14px }
+  h2 { font-size: 17px }
+  .section-title { gap: 7px }
+  .panel-head { gap: 9px }
+  .chart-meta { margin-top: 12px; gap: 6px }
+  .range-switch { width: 100% }
+  .range-switch button { flex: 1; font-size: 13px }
+  .legend { gap: 3px 12px }
+  .legend button { font-size: 12px; gap: 5px }
+  .legend-line { width: 16px }
+  #hourly-chart { height: 250px }
+  .timeline { margin-inline: 28px 10px }
+  .chart-tooltip { font-size: 11px; min-width: 0; padding: 9px }
+  .chart-actions { gap: 10px }
+  .chart-bottom { gap: 6px }
+  .evaluation-days { grid-template-columns: repeat(4,1fr); gap: 8px }
+  .evaluation-days > div { padding: 3px 0 }
+  .eval-table td:first-child { overflow-wrap: anywhere }
+  .eval-table td:not(:first-child) { white-space: nowrap }
+  th, td { padding: 10px 4px; font-size: 12px }
+  .station-map { padding: 6px }
+  #station-info { min-height: 56px; padding: 8px 10px; gap: 4px }
+  #station-info b { font-size: 13px }
+  #station-info small { font-size: 10px }
+  #station-plot { height: auto; max-height: 275px }
+  .station-grid { height: 290px }
+  .station-grid button, .station-columns { padding-inline: 8px }
+  .page-footer { display: grid; line-height: 1.8; gap: 5px }
+  .page-footer summary { text-align: left }
+  .page-footer details { max-width: none }
+  dialog { padding: 12px }
+  .dialog-head { top: -12px }
+}
+@media (max-width: 390px) {
+  .frame { width: calc(100% - 20px) }
+  .toolbar nav a, .cities button { font-size: 13px }
+  .panel { padding-inline: 12px }
+  .pollutant-switch button { padding-inline: 7px }
+  .select-wrap select { font-size: 11px }
+  .panorama { right: -72px; height: 68% }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto }
+  *, *::before, *::after { transition: none !important; animation: none !important }
+}
+
